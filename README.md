@@ -1,0 +1,68 @@
+# PQViewer (2Dmap)
+
+**Independent scientific colormaps, contours and publication figures**
+
+[日本語](README.ja.md) · [Features](#features) · [Quick start](#quick-start) · [License](#license)
+
+A local-data, browser-based scientific plotting application in the PQViewer family. Create scalar maps, contours and vector/tensor overlays, arrange multiple panels, and export PNG or hybrid PDF without a server-side computation service.
+
+![M2 preview: independent scalar, vector and tensor panels](docs/images/m2-preview.png)
+
+*Example generated from synthetic scientific grids.*
+
+## Features
+
+| Data & scientific plot | Figure editing | Output |
+| --- | --- | --- |
+| CSV, TSV, DAT, TXT, matrix, Field2D JSON | Line-style collapsible Control Panel | PNG |
+| Heatmap, contours, overlay | Multiple plots, shared axes and color range | Hybrid PDF |
+| Vector arrows, symmetric tensor axes/ellipses | Per-plot settings, MathJax labels, text boxes, marks | Numerical CSV |
+| Nine palettes, masks, log/linear scales | Right/bottom panel or separate Control window | Config JSON |
+
+## Quick start
+
+Serve the directory locally (ES modules require HTTP):
+
+```sh
+python3 -m http.server 8000 --bind 127.0.0.1
+```
+
+Open http://localhost:8000/. The Demo button loads a synthetic map. Load your own file by drag-and-drop or Open. Add, duplicate, delete or select plots in Plot Manager. Select **Open Control window** or Ctrl/Cmd-click Control Panel to detach it.
+
+GitHub Pages: after publishing the public candidate to the repository main branch, choose Settings → Pages → Deploy from a branch → main → /(root). The planned site is https://mfukudaqed.github.io/PQViewer_2Dmap/ (not live until deployed).
+
+### Data format
+
+Scalar XYZ example:
+
+```text
+# x y value
+0 0 0
+1 0 1
+0 1 -1
+1 1 2
+```
+
+Use Data → Input format to select:
+
+- **Auto / XYZ table**: x, y, value; the value column is selectable.
+- **Matrix**: rectangular numeric array, explicit origin and increments, first row at y index zero.
+- **XYZ vector**: x, y, vx, vy. Scalar map is the Euclidean magnitude.
+- **XYZ tensor**: x, y, Txx, Txy, Tyy (symmetric 2D tensor). Scalar map is the Frobenius magnitude; glyphs show principal directions and relative eigenvalue magnitudes.
+- **Field2D JSON**: explicit node basis and unit metadata, optional projected glyph/atom overlays.
+
+Regular coordinate spacing is required for tables. Missing values and missing positions are masked; zero remains a valid value. Arbitrary scattered-point interpolation is not yet implemented. Numerical CSV exports the plotted scalar field, not the original vector/tensor component table.
+
+### Editing and exporting
+
+Set the active plot, palette, color range, contours, axes, colorbar, glyphs and text boxes. Shared axes use the union of grid extents, with free aspect and pan/zoom disabled while sharing. Shared colors require the same quantity, unit and normalization; the first plot palette and combined value range are used. Config files preserve settings, marks and annotations for the currently loaded plot arrangement, not the numerical datasets.
+
+**PDF** embeds raster map/colorbars, vector contours, glyph geometry, axes and text; MathJax labels are vector outlines. Physical page width and raster dimensions are configurable. Ordinary PDF text uses standard PDF fonts; arbitrary Unicode labels and font embedding are not yet guaranteed. SVG file export is intentionally not provided.
+
+## Current status
+
+M2 preview: independent viewer, up to eight plots, vector/tensor overlays, multi-panel PNG and hybrid PDF. Desktop Chromium, touch emulation and Control window tested. Physical iOS/Safari and maximum-size stress tests remain unverified. PQViewer_3DXR transfer, direct Cube/FieldCube slicing, and live synchronization are later milestones.
+
+## License
+
+Application code: MPL-2.0. See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md). Locally bundled fonts, MathJax, palettes and PDF libraries retain their respective notices.

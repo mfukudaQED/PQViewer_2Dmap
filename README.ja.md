@@ -1,0 +1,27 @@
+# PQViewer (2Dmap)
+
+[English](README.md)
+
+独立した二次元科学可視化Viewer。DAT/TXT/CSV/TSV/Matrix/Field2D JSON、カラーマップ・等高線、ベクトル・対称テンソル、原子overlay、Multiplot、MathJax、PNG・ハイブリッドPDFに対応。
+
+![M2プレビュー](docs/images/m2-preview.png)
+
+## 起動
+
+```sh
+python3 -m http.server 8000 --bind 127.0.0.1
+```
+
+http://localhost:8000/ を開く。DemoまたはOpenでデータを読み込む。Plot Managerで追加・複製・削除・選択、列数と間隔を調整。Control Panelの右/下配置・検索・折りたたみ、Open Control windowまたはCtrl/Cmd+Control Panelによる別窓操作に対応。
+
+Dataのformatを指定する。XYZは座標と値、vectorは座標とvx,vy、tensorは座標とTxx,Txy,Tyy（対称2D）。それぞれユークリッドノルム、フロベニウスノルムをmap表示。欠損はmask、0は有効値。Matrixは起点・刻みを指定。非等間隔/散在点は未対応。CSV出力は描画対象のスカラー値であり、元の全ベクトル/テンソル成分ではない。
+
+共有軸は格子全体の範囲、自由アスペクト（共有中のパン/ズーム無効）。共有色域は同じ物理量・単位・正規化で、最初のplotのpaletteと全範囲を使う。Configは既に読み込まれたplot構成の設定・注釈・マークを保存し、元データは含まない。
+
+PDFはmap/colorbarをラスター、等高線・glyph・軸・文字・MathJax数式をベクトルとして保持する。ページ幅mm、画素寸法を指定できる。通常文字はPDF標準フォント、任意Unicode文字/埋込フォントは未保証。SVGファイル出力なし。
+
+M2公開試験版。PC Chromium・タッチエミュレーション・別窓確認済み。実機iOS/Safari・上限負荷は未検証。3DXR直接転送、Cube/FieldCube直接読込、双方向同期は後続。
+
+GitHub Pagesは公開用mainをpush後、Settings → Pages → Deploy from a branch → main → /(root) を選択する。
+
+[ライセンス](LICENSE) · [第三者通知](THIRD_PARTY_NOTICES.md)
