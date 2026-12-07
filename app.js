@@ -23,6 +23,35 @@ for(const v of palettes){const b=document.createElement("button");b.type="button
 paletteButton.onclick=()=>{paletteMenu.hidden=!paletteMenu.hidden;};
 
 function refreshPalette(){refs.paletteSample.style.background="linear-gradient(90deg,"+Array.from({length:33},(_,i)=>"rgb("+colorAt(i/32,settings.colormapId,settings.reverse,settings.bands).join(",")+")").join(",")+")";}
+// Keep auto labels visible in the controls while preserving custom labels.
+function labelsFor(d){
+ const u=d.descriptor.coordinates.unit,unit=u==="unknown"||!u?"":u==="Å"?" ($\\mathrm{\\AA}$)":" ("+u+")";
+ return {xLabel:"$x$"+unit,yLabel:"$y$"+unit};
+}
+function withLabels(p,d,oldData=null){const q={...p},auto=labelsFor(d),old=oldData?labelsFor(oldData):{};
+ for(const k of ["xLabel","yLabel"])if(!q[k]||q[k]===old[k])q[k]=auto[k];
+ return q;
+}
+const annotationKeys={annotation:"text",annotationX:"x",annotationY:"y",annotationSize:"size",annotationShow:"show",annotationFont:"font",annotationColor:"color",annotationRotation:"rotation",annotationScaleX:"scaleX",annotationScaleY:"scaleY",annotationFrame:"frame"};
+function newAnnotation(text=""){return {text,x:.1,y:.15,size:16,show:true,font:"Times New Roman",color:"#172033",rotation:0,scaleX:1,scaleY:1,frame:false,anchor:"center"};}
+function annotationValues(a){return Object.fromEntries(Object.entries(annotationKeys).map(([k,v])=>[k,a[v]??base[k]]));}
+function annotationFromSettings(p,prev){return {...prev,...Object.fromEntries(Object.entries(annotationKeys).map(([k,v])=>[v,p[k]]))};}
+function migrateSettings(p){
+ const q={...p};
+ for(const k of ["x","y"]){
+  if(q[k+"TickFormat"]===undefined)q[k+"TickFormat"]=q.tickFormat??base.tickFormat;
+  if(q[k+"TickDigits"]===undefined)q[k+"TickDigits"]=q.tickDigits??base.tickDigits;
+  if(q[k+"TickDirection"]===undefined)q[k+"TickDirection"]="out";
+ }
+ for(const [k,v] of Object.entries({topTicks:false,rightTicks:false,titleSize:16,panelLabelSize:16,barLabelSize:q.barSize??11,glyphBarLabelSize:q.glyphBarSize??11,glyphBarWidth:q.barWidth??15,glyphBarLength:q.barLength??1,glyphBarTicks:q.barTicks??3}))if(q[k]===undefined)q[k]=v;
+ return q;
+}
+function restoreAnnotation(a){
+ const b={...newAnnotation(),...a,anchor:a.anchor??"baseline"};
+ checkedSettings({...annotationValues(b)});
+ if(!["center","baseline"].includes(b.anchor))throw Error("Invalid text anchor");
+ return b;
+}
 function writeControls(){for(const e of controls){const v=settings[e.dataset.setting];if(e.type==="checkbox")e.checked=v;else e.value=v;}refreshPalette();}
 function checkedSettings(candidate){
  const next={...base};
@@ -45,13 +74,13 @@ function makeSpec(d,p,id,record=active){return spec({id:"grid-"+id,revision:1},d
 function saveActive(){if(active)Object.assign(active,{settings:{...settings},data,sourceId,raw,sourceName});}
 function info(){if(!active?.data)return;const d=active.data.descriptor,s=d.statistics;refs.sourceInfo.textContent=active.sourceName+" · "+d.dimensions.join(" × ")+" · "+d.quantity+" ("+d.unit+") · "+s.validCount+" valid / "+s.invalidCount+" masked";}
 function refreshList(){refs.activePlot.replaceChildren(...plots.map((p,i)=>option(String(p.id),String(i+1)+": "+p.sourceName)));refs.activePlot.value=String(active?.id);refs.plotList.replaceChildren(...plots.map((p,i)=>{const row=document.createElement("div");row.className="plotRow";const b=document.createElement("button");b.textContent=(p===active?"● ":"○ ")+(i+1)+": "+p.sourceName;b.onclick=()=>selectPlot(p);row.append(b);return row;}));info();}
-function annotationControls(){refs.annotationTarget.replaceChildren(...active.annotations.map((a,i)=>option(String(i),String(i+1)+": "+(a.text||"(empty)"))));refs.annotationTarget.value=String(active.annotationIndex);refs.markList.textContent=active.marks.length?active.marks.map((m,i)=>(i+1)+": "+m.label).join(" · "):"No marks.";}
-function selectPlot(p){if(!p||p===active)return;saveActive();active=p;renderer=p.renderer;plot=p.node;settings={...p.settings};data=p.data;sourceId=p.sourceId;raw=p.raw;sourceName=p.sourceName;for(const q of plots)q.node.classList.toggle("active",q===p);writeControls();refreshList();annotationControls();}
+function annotationControls(){active.renderer.setSelectedAnnotation(active.annotationIndex);refs.annotationTarget.replaceChildren(...active.annotations.map((a,i)=>option(String(i),String(i+1)+": "+(a.text||"(empty)"))));refs.annotationTarget.value=String(active.annotationIndex);refs.markList.textContent=active.marks.length?active.marks.map((m,i)=>(i+1)+": "+m.label).join(" · "):"No marks.";}
+function selectPlot(p){if(!p||p===active)return;saveActive();active?.renderer.setSelectedAnnotation(-1);active=p;renderer=p.renderer;plot=p.node;settings={...p.settings,...annotationValues(p.annotations[p.annotationIndex])};data=p.data;sourceId=p.sourceId;raw=p.raw;sourceName=p.sourceName;for(const q of plots)q.node.classList.toggle("active",q===p);writeControls();refreshList();annotationControls();}
 function layoutGrid(){const cols=Math.min(plots.length,Math.max(1,Math.min(4,Math.trunc(Number(refs.multiCols.value)||1)))),gap=Math.max(0,Math.min(48,Math.trunc(Number(refs.multiGap.value)||0)));plotGrid.style.gridTemplateColumns="repeat("+cols+", minmax(320px,1fr))";plotGrid.style.gap=gap+"px";plotGrid.style.gridAutoRows="minmax(350px,1fr)";plotGrid.style.height=Math.max(640,Math.ceil(plots.length/cols)*350+gap*(Math.ceil(plots.length/cols)-1))+"px";for(const p of plots)p.renderer?.schedule();}
 function addPlot(copy=false){
  if(plots.length>=8){say("Maximum eight plots");return;}
  saveActive();const from=active,node=document.createElement("div");node.className="plotCell";node.tabIndex=0;plotGrid.append(node);
- const p={id:++nextPlotId,node,renderer:new SpatialPlot2DBackend(node),settings:copy&&from?{...from.settings}:{...base},data:copy&&from?from.data:prepareGrid(demoGrid()),sourceId:++globalSourceId,raw:copy&&from?from.raw:null,sourceName:copy&&from?from.sourceName:"Synthetic demo",annotations:copy&&from?structuredClone(from.annotations):[{text:"",x:.1,y:.15,size:16}],annotationIndex:0,marks:copy&&from?structuredClone(from.marks):[]};
+ const p={id:++nextPlotId,node,renderer:new SpatialPlot2DBackend(node),settings:copy&&from?{...from.settings}:withLabels(base,prepareGrid(demoGrid())),data:copy&&from?from.data:prepareGrid(demoGrid()),sourceId:++globalSourceId,raw:copy&&from?from.raw:null,sourceName:copy&&from?from.sourceName:"Synthetic demo",annotations:copy&&from?structuredClone(from.annotations):[newAnnotation()],annotationIndex:0,marks:copy&&from?structuredClone(from.marks):[]};
  plots.push(p);bindPlot(p);selectPlot(p);layoutGrid();
  try{renderAll();}catch(e){refs.multiShareX.checked=refs.multiShareY.checked=refs.multiShareColor.checked=false;renderAll();say("Shared settings disabled: "+e.message);return;}say("Loaded "+p.sourceName);
 }
@@ -74,14 +103,14 @@ function renderAll(){saveActive();const pairs=sharedSpecs();for(const [p,q] of p
 let globalSourceId=0;
 
 function commit(d,p,{newSource=false}={}){
- const checked=checkedSettings(p),before={data,settings,sourceId},oldA=active?structuredClone(active.annotations):null;
+ const checked=checkedSettings(withLabels(p,d)),before={data,settings,sourceId},oldA=active?structuredClone(active.annotations):null;
  const id=newSource?++globalSourceId:sourceId;makeSpec(d,checked,id);
  data=d;settings=checked;sourceId=id;
- if(active){active.annotations[active.annotationIndex]={text:checked.annotation,x:checked.annotationX,y:checked.annotationY,size:checked.annotationSize};}
+ if(active){active.annotations[active.annotationIndex]=annotationFromSettings(checked,active.annotations[active.annotationIndex]);}
  try{renderAll();writeControls();annotationControls();}catch(e){({data,settings,sourceId}=before);if(active)active.annotations=oldA;saveActive();throw e;}
 }
 function change(p){try{commit(data,{...settings,...p});}catch(e){writeControls();fail(e);}}
-function install(d,name){const wasLog=settings.normalization==="log";commit(d,{...settings,zoom:1,x:0,y:0,...(settings.normalization==="log"&&!(d.descriptor.statistics.min>0)?{normalization:"linear"}:{})},{newSource:true});sourceName=name;saveActive();refreshList();say("Loaded "+name+(settings.normalization==="linear"&&wasLog?" · Log color reset to linear for nonpositive data":""));}
+function install(d,name){const wasLog=settings.normalization==="log";commit(d,{...withLabels(settings,d,data),zoom:1,x:0,y:0,...(settings.normalization==="log"&&!(d.descriptor.statistics.min>0)?{normalization:"linear"}:{})},{newSource:true});sourceName=name;saveActive();refreshList();say("Loaded "+name+(settings.normalization==="linear"&&wasLog?" · Log color reset to linear for nonpositive data":""));}
 function opts(){return {format:refs.inputFormat.value,stride:Number(refs.glyphStride.value),column:Number(refs.valueColumn.value),quantity:refs.quantity.value.trim()||"Value",unit:refs.unit.value.trim()||"unknown",coordUnit:refs.coordUnit.value.trim()||"unknown",x0:Number(refs.x0.value),y0:Number(refs.y0.value),dx:Number(refs.dx.value),dy:Number(refs.dy.value)};}
 async function open(f){if(!f)return;const g=++loadGeneration,target=active;try{if(f.size>64*1024*1024)throw Error("Input exceeds 64 MiB");const text=await f.text();if(g!==loadGeneration||target!==active)return;const d=parseGrid(text,f.name,opts());install(d,f.name);raw={text,name:f.name};saveActive();}catch(e){if(g===loadGeneration)fail(e);}}
 function demoData(kind){
@@ -99,7 +128,7 @@ function demo(kind){
   if(kind===4){if(plots.length>5)throw Error("Multiplot demo requires room for three additional plots (maximum eight)");refs.multiShareX.checked=refs.multiShareY.checked=refs.multiShareColor.checked=false;refs.multiCols.value="2";}
   for(let i=0;i<prepared.length;i++){
    if(i)addPlot();
-   const k=kinds[i],p=prepared[i];commit(p.data,p.settings,{newSource:true});sourceName="Demo: "+names[k];raw=null;saveActive();refreshList();
+   const k=kinds[i],p=prepared[i];commit(p.data,withLabels(p.settings,p.data),{newSource:true});sourceName="Demo: "+names[k];raw=null;saveActive();refreshList();
   }
   layoutGrid();say("Loaded "+(kind===4?"Demo: Multiplot":sourceName));
  }catch(e){fail(e);}
@@ -125,8 +154,8 @@ refs.panelPos.onchange=()=>{main.classList.toggle("mainBottom",refs.panelPos.val
 function updatePanel(){main.classList.toggle("panelCollapsed",!panel.open);const b=$("controlToggle");b.classList.toggle("active",panel.open||!!popup);b.setAttribute("aria-expanded",String(panel.open||!!popup));for(const p of plots)p.renderer.schedule();}
 panel.addEventListener("toggle",updatePanel);
 const groups=[...panel.querySelectorAll(".grp")],subs=[...panel.querySelectorAll(".subgrp")];
-const expert=new Set("multiShareX multiShareY multiShareColor x0 y0 dx dy normalization manualLevels marginLeft marginRight marginTop marginBottom tickFormat tickDigits glyphNormalize glyphRange glyphMin glyphMax pdfWidthMM".split(" "));
-const basic=new Set("plotList sourceInfo addPlot dupPlot delPlot activePlot title panelLabel inputFormat showMap colormapId paletteSample reverse rangeMode min max contours count contourColor showAxes xLabel yLabel aspect showMapBar mapLabel showGlyphs showAtoms zoomIn zoomOut fit cursor".split(" "));
+const expert=new Set("multiShareX multiShareY multiShareColor x0 y0 dx dy normalization manualLevels marginLeft marginRight marginTop marginBottom glyphNormalize glyphRange glyphMin glyphMax pdfWidthMM".split(" "));
+const basic=new Set("plotList sourceInfo addPlot dupPlot delPlot activePlot title titleShow panelLabel panelLabelShow inputFormat showMap colormapId paletteSample reverse rangeMode min max contours count contourColor showAxes xLabel yLabel xLabelShow yLabelShow xTickShow yTickShow aspect showMapBar mapLabel barWidth barFormat barDigits barLabelShow xTickDirection yTickDirection axisFont axisSize tickSize mathScale showGlyphs showAtoms zoomIn zoomOut fit cursor annotationTarget addAnnotation removeAnnotation annotation annotationShow annotationX annotationY annotationRotation annotationSize".split(" "));
 const detailItems=[];
 for(const g of groups)for(const item of g.querySelectorAll(".grid > *, .subgrp > *")){
  if(item.matches(".subgrp,.subTitle"))continue;
@@ -170,14 +199,34 @@ function bindPlot(record){
  const node=record.node,pointers=new Map();let gesture=null,dragged=false;
  node.addEventListener("wheel",e=>{e.preventDefault();selectPlot(record);zoom(Math.exp(-e.deltaY*.001));},{passive:false});
  function begin(){const pts=[...pointers.values()];gesture=pts.length===1?{kind:1,point:pts[0],x:settings.x,y:settings.y,L:renderer.L}:pts.length===2?{kind:2,d:Math.hypot(pts[0][0]-pts[1][0],pts[0][1]-pts[1][1]),zoom:settings.zoom}:null;}
- node.addEventListener("pointerdown",e=>{selectPlot(record);node.setPointerCapture(e.pointerId);pointers.set(e.pointerId,[e.clientX,e.clientY]);dragged=false;begin();});
+ node.addEventListener("pointerdown",e=>{
+  if(gesture?.kind==="annotation")return;
+  selectPlot(record);node.setPointerCapture(e.pointerId);pointers.set(e.pointerId,[e.clientX,e.clientY]);dragged=false;
+  const hit=e.target.closest?.("[data-annotation]");
+  if(hit&&renderer.L&&pointers.size===1){
+   const i=Number(hit.dataset.annotation);chooseAnnotation(i);
+   const a=active.annotations[i],r=node.getBoundingClientRect(),box=renderer.L.rect,x=r.left+box.x+a.x*box.w,y=r.top+box.y+a.y*box.h;
+   gesture={kind:"annotation",action:hit.dataset.annotationAction,a:{...a},box,x,y,start:[e.clientX,e.clientY],angle:Math.atan2(e.clientY-y,e.clientX-x)};
+   e.preventDefault();return;
+  }
+  begin();
+ });
  node.addEventListener("pointermove",e=>{
   if(active!==record)return;const r=node.getBoundingClientRect(),p=renderer.pick(e.clientX-r.left,e.clientY-r.top);refs.cursor.textContent=p?"x = "+p.u.toPrecision(5)+" · y = "+p.v.toPrecision(5)+" · value = "+(Number.isFinite(p.value)?p.value.toPrecision(6):"masked"):"Cursor: outside plot";
   if(!pointers.has(e.pointerId))return;pointers.set(e.pointerId,[e.clientX,e.clientY]);if(!gesture)return;
+  if(gesture.kind==="annotation"){
+   const {a,box,start,x,y,action}=gesture,dx=e.clientX-start[0],dy=e.clientY-start[1],clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
+   if(!dragged&&Math.hypot(dx,dy)<2)return;dragged=true;
+   if(action==="move")change({annotationX:clamp(a.x+dx/box.w,0,1),annotationY:clamp(a.y+dy/box.h,0,1)});
+   else if(action==="rotate"){const deg=a.rotation+(Math.atan2(e.clientY-y,e.clientX-x)-gesture.angle)*180/Math.PI;change({annotationRotation:((deg+540)%360)-180});}
+   else{const ang=-a.rotation*Math.PI/180,local=(px,py)=>[(px-x)*Math.cos(ang)-(py-y)*Math.sin(ang),(px-x)*Math.sin(ang)+(py-y)*Math.cos(ang)],p0=local(...start),p1=local(e.clientX,e.clientY);
+    change({annotationScaleX:clamp(a.scaleX*Math.abs(p1[0]/(Math.abs(p0[0])<1?1:p0[0])),.1,10),annotationScaleY:clamp(a.scaleY*Math.abs(p1[1]/(Math.abs(p0[1])<1?1:p0[1])),.1,10)});
+   }return;
+  }
   if(gesture.kind===1&&pointers.size===1&&gesture.L){if(Math.hypot(e.clientX-gesture.point[0],e.clientY-gesture.point[1])<3&&!dragged)return;dragged=true;if(refs.multiShareX.checked||refs.multiShareY.checked)return;const [a,b]=gesture.L.inverse(...gesture.point),[c,d]=gesture.L.inverse(e.clientX,e.clientY);change({x:gesture.x+a-c,y:gesture.y+b-d});}
   if(gesture.kind===2&&pointers.size===2&&gesture.d>0){dragged=true;const [a,b]=[...pointers.values()];zoom(Math.max(.2,Math.min(20,gesture.zoom*Math.hypot(a[0]-b[0],a[1]-b[1])/gesture.d))/settings.zoom);}
  });
- for(const t of ["pointerup","pointercancel","lostpointercapture"])node.addEventListener(t,e=>{if(t==="pointerup"&&refs.markMode.checked&&!dragged&&pointers.size===1&&active===record){const r=node.getBoundingClientRect(),v=renderer.pick(e.clientX-r.left,e.clientY-r.top);if(v&&Number.isFinite(v.value)&&record.marks.length<100){record.marks.push({u:v.u,v:v.v,label:v.value.toPrecision(5)});renderAll();annotationControls();}}pointers.delete(e.pointerId);begin();});
+ for(const t of ["pointerup","pointercancel","lostpointercapture"])node.addEventListener(t,e=>{if(t==="pointerup"&&gesture?.kind!=="annotation"&&refs.markMode.checked&&!dragged&&pointers.size===1&&active===record){const r=node.getBoundingClientRect(),v=renderer.pick(e.clientX-r.left,e.clientY-r.top);if(v&&Number.isFinite(v.value)&&record.marks.length<100){record.marks.push({u:v.u,v:v.v,label:v.value.toPrecision(5)});renderAll();annotationControls();}}pointers.delete(e.pointerId);begin();});
  node.addEventListener("plot-error",e=>fail(e.detail));
 }
 refs.addPlot.onclick=()=>{try{addPlot();}catch(e){fail(e);}};
@@ -187,10 +236,10 @@ refs.activePlot.onchange=()=>selectPlot(plots.find(p=>p.id===Number(refs.activeP
 for(const k of ["multiCols","multiGap"])refs[k].onchange=()=>{revision++;layoutGrid();};
 for(const k of ["multiShareX","multiShareY","multiShareColor"])refs[k].onchange=()=>{try{renderAll();}catch(e){refs[k].checked=false;fail(e);renderAll();}};
 refs.clearMarks.onclick=()=>{active.marks=[];renderAll();annotationControls();};
-function chooseAnnotation(i){active.annotationIndex=i;const a=active.annotations[i];Object.assign(settings,{annotation:a.text,annotationX:a.x,annotationY:a.y,annotationSize:a.size});writeControls();annotationControls();saveActive();}
+function chooseAnnotation(i){active.annotationIndex=i;const a=active.annotations[i];Object.assign(settings,annotationValues(a));writeControls();annotationControls();saveActive();}
 refs.annotationTarget.onchange=()=>chooseAnnotation(Number(refs.annotationTarget.value));
-refs.addAnnotation.onclick=()=>{if(active.annotations.length>=32)return;active.annotations.push({text:"Text",x:.1,y:.15,size:16});chooseAnnotation(active.annotations.length-1);renderAll();};
-refs.removeAnnotation.onclick=()=>{active.annotations.splice(active.annotationIndex,1);if(!active.annotations.length)active.annotations.push({text:"",x:.1,y:.15,size:16});chooseAnnotation(Math.min(active.annotationIndex,active.annotations.length-1));renderAll();};
+refs.addAnnotation.onclick=()=>{if(active.annotations.length>=32)return;active.annotations.push({...newAnnotation("$A$"),x:.5,y:.5});chooseAnnotation(active.annotations.length-1);renderAll();};
+refs.removeAnnotation.onclick=()=>{active.annotations.splice(active.annotationIndex,1);if(!active.annotations.length)active.annotations.push(newAnnotation());chooseAnnotation(Math.min(active.annotationIndex,active.annotations.length-1));renderAll();};
 function download(blob,name){const u=URL.createObjectURL(blob),a=document.createElement("a");a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000);}
 const stem=()=>sourceName.replace(/\.[^.]+$/,"").replace(/[^a-zA-Z0-9_-]/g,"-")||"plot";
 async function output(type){
@@ -214,13 +263,13 @@ refs.csv.onclick=()=>{if(data)download(new Blob([gridCSV(data)],{type:"text/csv"
 $("saveConfig").onclick=()=>{saveActive();download(new Blob([JSON.stringify({schemaVersion:2,settings,plots:plots.map(p=>({settings:p.settings,annotations:p.annotations,marks:p.marks})),layout:{cols:Number(refs.multiCols.value),gap:Number(refs.multiGap.value),shareX:refs.multiShareX.checked,shareY:refs.multiShareY.checked,shareColor:refs.multiShareColor.checked}},null,2)],{type:"application/json"}),"2dmap-config.json");};
 $("loadConfig").onclick=()=>$("configFile").click();
 $("configFile").onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if(f.size>1024*1024)throw Error("Config too large");const c=JSON.parse(await f.text());if(![1,2].includes(c.schemaVersion)||!c.settings||typeof c.settings!=="object"||Array.isArray(c.settings))throw Error("Unknown config version");if(c.schemaVersion===2&&Array.isArray(c.plots)&&c.plots.length===plots.length){
- const prepared=c.plots.map(p=>checkedSettings(p.settings));
- const anns=c.plots.map(p=>{const a=p.annotations;if(!Array.isArray(a)||a.length<1||a.length>32||a.some(x=>typeof x.text!=="string"||x.text.length>2000||![x.x,x.y,x.size].every(Number.isFinite)||x.x<0||x.x>1||x.y<0||x.y>1||x.size<8||x.size>32))throw Error("Invalid text boxes");return a;});
+ const prepared=c.plots.map((p,i)=>checkedSettings(withLabels(migrateSettings(p.settings),plots[i].data)));
+ const anns=c.plots.map(p=>{const a=p.annotations;if(!Array.isArray(a)||a.length<1||a.length>32||a.some(x=>typeof x.text!=="string"||x.text.length>2000||![x.x,x.y,x.size].every(Number.isFinite)||x.x<0||x.x>1||x.y<0||x.y>1||x.size<6||x.size>96))throw Error("Invalid text boxes");return a.map(restoreAnnotation);});
  const marks=c.plots.map(p=>{const a=p.marks;if(!Array.isArray(a)||a.length>100||a.some(x=>![x.u,x.v].every(Number.isFinite)||typeof x.label!=="string"||x.label.length>100))throw Error("Invalid marks");return a;});
  const layout=c.layout??{},cols=layout.cols??2,gap=layout.gap??8;
  if(!Number.isInteger(cols)||cols<1||cols>4||!Number.isInteger(gap)||gap<0||gap>48||["shareX","shareY","shareColor"].some(k=>layout[k]!==undefined&&typeof layout[k]!=="boolean"))throw Error("Invalid layout");
  const prev=plots.map(p=>({settings:p.settings,annotations:p.annotations,marks:p.marks,annotationIndex:p.annotationIndex})),old=settings,oldLayout=[refs.multiCols.value,refs.multiGap.value,refs.multiShareX.checked,refs.multiShareY.checked,refs.multiShareColor.checked];
  try{plots.forEach((p,i)=>{p.settings=prepared[i];p.annotations=anns[i];p.marks=marks[i];p.annotationIndex=0;});settings={...active.settings};chooseAnnotation(0);refs.multiCols.value=cols;refs.multiGap.value=gap;refs.multiShareX.checked=!!layout.shareX;refs.multiShareY.checked=!!layout.shareY;refs.multiShareColor.checked=!!layout.shareColor;layoutGrid();renderAll();writeControls();}catch(e){plots.forEach((p,i)=>Object.assign(p,prev[i]));settings=old;[refs.multiCols.value,refs.multiGap.value,refs.multiShareX.checked,refs.multiShareY.checked,refs.multiShareColor.checked]=oldLayout;layoutGrid();writeControls();annotationControls();throw e;}
- }else commit(data,checkedSettings(c.settings));say("Config restored"+(c.schemaVersion===2&&c.plots?.length!==plots.length?" (active plot only; plot count differs)":""));}catch(e){fail(e);}finally{e.target.value="";}};
+ }else{const old=active.annotations[active.annotationIndex],legacy=c.settings.annotationRotation===undefined;try{if(legacy)active.annotations[active.annotationIndex]={...old,anchor:"baseline"};commit(data,checkedSettings(withLabels(migrateSettings(c.settings),data)));}catch(e){active.annotations[active.annotationIndex]=old;throw e;}}say("Config restored"+(c.schemaVersion===2&&c.plots?.length!==plots.length?" (active plot only; plot count differs)":""));}catch(e){fail(e);}finally{e.target.value="";}};
 addPlot();
 if(globalThis.MathJax?.startup?.promise)globalThis.MathJax.startup.promise.then(()=>{for(const p of plots){p.renderer.axisKey=null;p.renderer.schedule();}}).catch(()=>say("MathJax unavailable; plain-text labels remain supported."));

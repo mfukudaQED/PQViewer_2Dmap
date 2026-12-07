@@ -18,9 +18,11 @@ Dataのformatを指定する。XYZは座標と値、vectorは座標とvx,vy、te
 
 共有軸は格子全体の範囲、自由アスペクト（共有中のパン/ズーム無効）。共有色域は同じ物理量・単位・正規化で、最初のplotのpaletteと全範囲を使う。Configは既に読み込まれたplot構成の設定・注釈・マークを保存し、元データは含まない。
 
+Revision 03ではX/Yラベル・目盛りの個別表示、主/補助目盛りの間隔・長さ・向き・上右辺、混在TeX、Math Scale、主/Glyphカラーバーの独立した形状・数値書式・フォント、Title/Panel label設定、Text Boxのドラッグ移動・回転・拡縮を追加。新規図は内向きticksが初期値。旧Configの従来設定を補完し、選択枠・操作ハンドルは出力に含めない。
+
 PDFはmap/colorbarをラスター、等高線・glyph・軸・文字・MathJax数式をベクトルとして保持する。ページ幅mm、画素寸法を指定できる。通常文字はPDF標準フォント、任意Unicode文字/埋込フォントは未保証。SVGファイル出力なし。
 
-M2 Revision 02 公開試験候補。PC Chromium・タッチエミュレーション・別窓確認済み。実機iOS/Safari・上限負荷は未検証。3DXR直接転送、Cube/FieldCube直接読込、双方向同期は後続。
+M2 Revision 03 独立公開試験候補（公開更新は別途）。PC Chromium・タッチエミュレーション・別窓確認済み。実機iOS/Safari・上限負荷は未検証。3DXR直接転送、Cube/FieldCube直接読込、双方向同期は後続。
 
 GitHub Pagesは公開用mainをpush後、Settings → Pages → Deploy from a branch → main → /(root) を選択する。
 

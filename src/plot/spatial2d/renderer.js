@@ -12,11 +12,16 @@ export function layout(bounds,w,h,aspect,view={zoom:1,x:0,y:0},p=null,glyphScale
  const margin={l:64,r:95,t:22,b:52};
  if(p){
   const axes=p.showAxes,bar=p.showMapBar||p.showGlyphBar&&glyphScale;
-  const axisL=axes?Math.max(64,Math.ceil(p.tickSize*5.8+p.axisSize-11)):12,axisB=axes?Math.max(52,p.tickSize+2*p.axisSize+18):12;
-  const barSpace=bar?Math.max(95,p.barWidth+20+Math.ceil(Math.max(p.barSize,p.glyphBarSize)*6)):12;
+  const outward=(dir,len)=>dir==="in"?0:len;
+  const xOut=outward(p.xTickDirection,Math.max(p.xTickLength,p.xMinorStep>0?p.xMinorLength:0)),yOut=outward(p.yTickDirection,Math.max(p.yTickLength,p.yMinorStep>0?p.yMinorLength:0));
+  const axisL=axes?Math.max(12,(p.yTickShow?Math.ceil(p.tickSize*4.6)+yOut+8:0)+(p.yLabelShow?p.axisSize+12:0)):12;
+  const axisB=axes?Math.max(12,(p.xTickShow?p.tickSize+xOut+8:0)+(p.xLabelShow?p.axisSize+10:0)):12;
+  const mapSpace=p.showMapBar?p.barWidth+outward(p.barTickDirection,p.barTickLength)+Math.ceil(p.barSize*4.8)+14:0;
+  const glyphSpace=p.showGlyphBar&&glyphScale?p.glyphBarWidth+outward(p.glyphBarTickDirection,p.glyphBarTickLength)+Math.ceil(p.glyphBarSize*4.8)+14:0;
+  const barSpace=bar?Math.max(76,mapSpace,glyphSpace):12;
   margin.l=axisL+(p.barSide==="left"&&bar?barSpace:0)+p.marginLeft;
-  margin.r=(p.barSide==="right"?barSpace:12)+p.marginRight;
-  margin.t=Math.max(22,bar?Math.max(p.barSize,p.glyphBarSize)+12:12)+p.marginTop;
+  margin.r=(p.barSide==="right"?barSpace:12)+(axes&&p.yTickShow&&p.rightTicks?yOut:0)+p.marginRight;
+  margin.t=Math.max(22,p.titleShow?p.titleSize+10:0,bar?Math.max(p.barLabelShow?p.barLabelSize+12:0,p.glyphLabelShow?p.glyphBarLabelSize+12:0):0)+(axes&&p.xTickShow&&p.topTicks?xOut:0)+p.marginTop;
   margin.b=axisB+p.marginBottom;
   if(p.axisRange==="fixed")bounds=[p.xMin,p.xMax,p.yMin,p.yMax];
  }
@@ -60,10 +65,14 @@ function barLayout(r,scale,glyphScale,p=null,margin=null){
  if(!p){const x=r.x+r.w+14,h=glyphScale?(r.h-30)/2:r.h;
  return [{x,y:r.y,h,scale,title:"Map"},...(glyphScale?[{x,y:r.y+h+30,h,scale:glyphScale,title:"Glyph"}]:[])].filter(b=>b.scale.resolvedMin!==null);}
  const entries=[...(p.showMapBar&&scale.resolvedMin!==null?[{scale,title:"Map",glyph:false}]:[]),...(p.showGlyphBar&&glyphScale&&glyphScale.resolvedMin!==null?[{scale:glyphScale,title:"Glyph",glyph:true}]:[])];
- const gap=entries.length>1?Math.max(30,Math.max(p.barSize,p.glyphBarSize)+18):0,available=(r.h-gap)/Math.max(1,entries.length);
+ const gap=entries.length>1?Math.max(30,p.glyphLabelShow?p.glyphBarLabelSize+18:18):0,available=(r.h-gap)/Math.max(1,entries.length);
  if(entries.length&&available<20)throw Error("Plot area too small for colorbars");
- const h=available*p.barLength,x=p.barSide==="right"?r.x+r.w+14:p.marginLeft+10;
- return entries.map((e,i)=>({...e,x,y:r.y+i*(available+gap)+(available-h)/2,h,width:p.barWidth}));
+ return entries.map((e,i)=>{
+  const width=e.glyph?p.glyphBarWidth:p.barWidth,h=available*(e.glyph?p.glyphBarLength:p.barLength);
+  const rightOut=p.showAxes&&p.yTickShow&&p.rightTicks&&p.yTickDirection!=="in"?Math.max(p.yTickLength,p.yMinorStep>0?p.yMinorLength:0):0;
+  const x=p.barSide==="right"?r.x+r.w+14+rightOut:r.x-(p.showAxes?Math.max(12,(p.yTickShow?Math.ceil(p.tickSize*4.6)+(p.yTickDirection==="in"?0:Math.max(p.yTickLength,p.yMinorStep>0?p.yMinorLength:0))+8:0)+(p.yLabelShow?p.axisSize+12:0)):12)-width-12;
+  return {...e,x,y:r.y+i*(available+gap)+(available-h)/2,h,width};
+ });
 }
 
 function drawLines(c,L,segments,spec,ratio,descriptor={}){
@@ -135,30 +144,90 @@ function axes(svg,L,d,scale,w,h,glyphScale=null){
   const sup="⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺",sub="₀₁₂₃₄₅₆₇₈₉₋₊",base="0123456789-+";
   return String(value).replace(/\$|\\\(|\\\)/g,"").replace(/\\([A-Za-z]+)/g,(m,k)=>symbols[k]??m).replace(/([\^_])(?:\{([0-9+-]+)\}|([0-9+-]))/g,(m,k,a,b)=>Array.from(a??b,c=>(k==="^"?sup:sub)[base.indexOf(c)]).join(""));
  }
- function mathText(group,x,y,txt,font,size,attrs={}){
- const raw=String(txt),tex=raw.startsWith("$")&&raw.endsWith("$")?raw.slice(1,-1):null;
- if(tex&&globalThis.MathJax?.tex2svg){
-  try{
-   const image=globalThis.MathJax.tex2svg(tex,{display:false}).querySelector("svg");
-   const [vx,vy,vw,vh]=image.getAttribute("viewBox").split(/\s+/).map(Number),f=size/1000,anchor=attrs["text-anchor"];
-   const g=el("g",attrs.transform?{transform:attrs.transform}:{});image.removeAttribute("style");
-   image.setAttribute("x",x-(anchor==="middle"?vw*f/2:anchor==="end"?vw*f:0));image.setAttribute("y",y+vy*f);
-   image.setAttribute("width",vw*f);image.setAttribute("height",vh*f);g.append(image);group.append(g);return;
-  }catch{}
+ // Parse the same four math delimiters as PQViewer Line. Preserve plain text.
+ export function parseRichText(value){
+  const raw=String(value??""),out=[],delims=[["$$","$$"],["$","$"],["\\(","\\)"],["\\[","\\]"]];
+  let i=0;
+  while(i<raw.length){
+   let pos=-1,pair=null;
+   for(const d of delims){const at=raw.indexOf(d[0],i);if(at>=0&&(pos<0||at<pos)){pos=at;pair=d;}}
+   if(pos<0){out.push({text:raw.slice(i)});break;}
+   if(pos>i)out.push({text:raw.slice(i,pos)});
+   const end=raw.indexOf(pair[1],pos+pair[0].length);
+   if(end<0){out.push({text:raw.slice(pos)});break;}
+   out.push({tex:raw.slice(pos+pair[0].length,end)});i=end+pair[1].length;
+  }
+  return out;
  }
- group.append(el("text",{x,y,"font-family":fontCSS(font),"font-size":size,...attrs},mathLabel(txt)));
-}
-function decorate(svg,L,spec){
- const r=L.rect,fg=spec.presentation?.axisColor||"#222",g=el("g",{fill:fg});svg.append(g);
- if(spec.title)mathText(g,r.x+r.w/2,r.y-6,spec.title,"Times New Roman",16,{"text-anchor":"middle"});
- if(spec.panelLabel)mathText(g,r.x+8,r.y+18,spec.panelLabel,"Times New Roman",16);
- const annotations=spec.annotations||[{text:spec.annotation,x:spec.annotationX,y:spec.annotationY,size:spec.annotationSize}];
- for(const a of annotations)if(a.text)mathText(g,r.x+r.w*a.x,r.y+r.h*a.y,a.text,"Times New Roman",a.size);
- for(const m of spec.marks||[]){const [x,y]=L.world(m.u,m.v);if(x<r.x||x>r.x+r.w||y<r.y||y>r.y+r.h)continue;g.append(el("path",{d:"M"+(x-5)+" "+y+" h10 M"+x+" "+(y-5)+" v10",stroke:fg,fill:"none"}));mathText(g,x+7,y-5,m.label,"Arial",11);}
-
-}
- const fontCSS=f=>f==="system-ui"?"system-ui, sans-serif":f+", "+(["Times New Roman","Georgia"].includes(f)?"serif":f==="Courier New"?"monospace":"sans-serif");
- function numberLabel(v,mode,digits){return mode==="decimal"?v.toFixed(digits):mode==="scientific"?v.toExponential(digits):fmt(v);}
+ const fontCSS=f=>["system-ui","serif","sans-serif","monospace","cursive","fantasy"].includes(f)?f:'"'+f+'", '+(["Times New Roman","Georgia"].includes(f)?"serif":f==="Courier New"||f==="Consolas"||f==="Cascadia Code"?"monospace":"sans-serif");
+ let measureContext;
+ const mathCache=new Map();
+ function richParts(value,font,size,mathScale,color){
+  const ctx=measureContext??=(document.createElement("canvas").getContext("2d"));ctx.font=size+"px "+fontCSS(font);
+  let width=0,ascent=0,descent=0;
+  const parts=parseRichText(value).map(part=>{
+   if(part.tex!==undefined&&part.tex&&globalThis.MathJax?.tex2svg){
+    try{
+     let model=mathCache.get(part.tex);
+     if(!model){model=globalThis.MathJax.tex2svg(part.tex,{display:false}).querySelector("svg");if(!model||model.querySelector("[data-mjx-error]"))throw Error("Invalid TeX");if(mathCache.size>=512)mathCache.clear();mathCache.set(part.tex,model);}
+     const image=model.cloneNode(true),[vx,vy,vw,vh]=image.getAttribute("viewBox").split(/\s+/).map(Number);
+     const height=parseFloat(image.getAttribute("height"))*size*mathScale,f=height/vh,w=vw*f,a=-vy*f,d=(vy+vh)*f;
+     if(![height,f,w,a,d].every(Number.isFinite)||f<=0)throw Error("Invalid math dimensions");
+     image.removeAttribute("style");image.setAttribute("color",color);image.setAttribute("fill",color);image.setAttribute("width",w);image.setAttribute("height",height);
+     for(const e of image.querySelectorAll('[fill="currentColor"],[stroke="currentColor"]')){if(e.getAttribute("fill")==="currentColor")e.setAttribute("fill",color);if(e.getAttribute("stroke")==="currentColor")e.setAttribute("stroke",color);}
+     const q={image,x:width,w,a,d};width+=w;ascent=Math.max(ascent,a);descent=Math.max(descent,d);return q;
+    }catch{}
+   }
+   const text=part.text??mathLabel(part.tex),m=ctx.measureText(text),w=m.width,a=m.actualBoundingBoxAscent||size*.8,d=m.actualBoundingBoxDescent||size*.2;
+   const q={text,x:width,w,a,d};width+=w;ascent=Math.max(ascent,a);descent=Math.max(descent,d);return q;
+  });
+  return {parts,w:width,a:ascent||size*.8,d:descent||size*.2};
+ }
+ function mathText(group,x,y,txt,font,size,attrs={},mathScale=.42,color="#172033"){
+  const m=richParts(txt,font,size,mathScale,color),anchor=attrs["text-anchor"],dx=anchor==="middle"?-m.w/2:anchor==="end"?-m.w:0;
+  const g=el("g",{fill:color,...(attrs.transform?{transform:attrs.transform}:{})});
+  for(const part of m.parts){
+   const px=x+dx+part.x;
+   if(part.image){part.image.setAttribute("x",px);part.image.setAttribute("y",y-part.a);g.append(part.image);}
+   else g.append(el("text",{x:px,y,"font-family":fontCSS(font),"font-size":size,"xml:space":"preserve"},part.text));
+  }
+  group.append(g);return m;
+ }
+ function decorate(svg,L,spec,selected=-1){
+  const r=L.rect,p=spec.presentation||{},fg=p.axisColor||"#222",ms=p.mathScale??.42,g=el("g",{fill:fg});svg.append(g);
+  const topOut=p.showAxes&&p.xTickShow&&p.topTicks&&p.xTickDirection!=="in"?Math.max(p.xTickLength,p.xMinorStep>0?p.xMinorLength:0):0;
+  if(spec.title&&p.titleShow!==false)mathText(g,r.x+r.w/2+(p.titleDX||0),r.y-8-topOut+(p.titleDY||0),spec.title,p.titleFont||"Times New Roman",p.titleSize||16,{"text-anchor":"middle"},ms,fg);
+  if(spec.panelLabel&&p.panelLabelShow!==false)mathText(g,r.x+8+(p.panelLabelDX||0),r.y+(p.panelLabelSize||16)+2+(p.panelLabelDY||0),spec.panelLabel,p.panelLabelFont||"Times New Roman",p.panelLabelSize||16,{},ms,fg);
+  const annotations=spec.annotations||[{text:spec.annotation,x:spec.annotationX,y:spec.annotationY,size:spec.annotationSize}];
+  for(const [i,a] of annotations.entries()){
+   if(!a.text||a.show===false)continue;
+   const color=a.color||fg,font=a.font||"Times New Roman",size=a.size||16,rot=a.rotation||0,sx=a.scaleX||1,sy=a.scaleY||1;
+   const x=r.x+r.w*a.x,y=r.y+r.h*a.y,m=richParts(a.text,font,size,ms,color),center=a.anchor==="center";
+   const bx=center?-m.w/2:0,by=center?(m.a-m.d)/2:0,pad=Math.max(4,size*.18),rx=bx-pad,ry=by-m.a-pad,rw=m.w+2*pad,rh=m.a+m.d+2*pad;
+   const outer=el("g",{transform:"translate("+x+" "+y+") rotate("+rot+")"}),inner=el("g",{transform:"scale("+sx+" "+sy+")"});outer.append(inner);g.append(outer);
+   if(a.frame)inner.append(el("rect",{x:rx,y:ry,width:rw,height:rh,fill:"#ffffff","fill-opacity":.72,stroke:color,"stroke-width":1}));
+   mathText(inner,bx,by,a.text,font,size,{},ms,color);
+   if(selected!==-2){
+    inner.append(el("rect",{x:rx,y:ry,width:rw,height:rh,fill:"transparent",class:"annotation-hit","data-annotation":i,"data-annotation-action":"move"}));
+    if(selected===i){
+     const left=rx*sx,top=ry*sy,right=(rx+rw)*sx,bottom=(ry+rh)*sy,cx=(left+right)/2,handleY=top-18;
+     outer.append(el("rect",{x:left,y:top,width:right-left,height:bottom-top,fill:"none",stroke:"#1976d2","stroke-dasharray":"4 2","stroke-width":1}));
+     outer.append(el("path",{d:"M"+cx+" "+top+" V"+handleY,stroke:"#1976d2",fill:"none"}));
+     outer.append(el("circle",{cx,cy:handleY,r:6,fill:"#fff",stroke:"#1976d2","stroke-width":2,class:"annotation-handle","data-annotation":i,"data-annotation-action":"rotate"}));
+     outer.append(el("rect",{x:right-5,y:bottom-5,width:10,height:10,fill:"#fff",stroke:"#1976d2","stroke-width":2,class:"annotation-handle","data-annotation":i,"data-annotation-action":"resize"}));
+    }
+   }
+  }
+  for(const m of spec.marks||[]){const [x,y]=L.world(m.u,m.v);if(x<r.x||x>r.x+r.w||y<r.y||y>r.y+r.h)continue;g.append(el("path",{d:"M"+(x-5)+" "+y+" h10 M"+x+" "+(y-5)+" v10",stroke:fg,fill:"none"}));mathText(g,x+7,y-5,m.label,"Arial",11,{},ms,fg);}
+ }
+ export function numberLabel(v,mode,digits){
+  if(!Number.isFinite(v))return "";
+  if(mode==="auto")return v!==0&&(Math.abs(v)>=1e4||Math.abs(v)<.01)?numberLabel(v,"scientific",digits):Number(v.toFixed(digits)).toString();
+  if(mode==="decimal")return (Object.is(v,-0)?0:v).toFixed(digits).replace(/^-0(?=\.?0*$)/,"0");
+  if(v===0)return "$0$";
+  const [m,e]=v.toExponential(digits).split("e");
+  return Number(e)===0?"$"+m+"$":"$"+m+"\\times 10^{"+Number(e)+"}$";
+ }
  function ticks(lo,hi,count,step){
   if(step===0){
    const raw=(hi-lo)/Math.max(1,count-1),base=10**Math.floor(Math.log10(raw));
@@ -166,26 +235,44 @@ function decorate(svg,L,spec){
    const v=raw/base;step=([1,2,2.5,5,10].find(x=>x>=v)||10)*base;
   }
   const first=Math.ceil(lo/step-1e-10),last=Math.floor(hi/step+1e-10),n=last-first+1;
-  if(!Number.isSafeInteger(first)||!Number.isSafeInteger(last)||n>50)throw Error("Tick interval exceeds 50 visible ticks");
+  if(!Number.isSafeInteger(first)||!Number.isSafeInteger(last)||n>250)throw Error("Tick interval exceeds 250 visible ticks");
   return Array.from({length:Math.max(0,n)},(_,i)=>(first+i)*step);
+ }
+ function minorTicks(lo,hi,step,major){
+  if(!(step>0))return [];
+  return ticks(lo,hi,5,step).filter(v=>!major.some(m=>Math.abs(v-m)<=Math.max(step*1e-8,Math.abs(v)*1e-14)));
  }
  function detailedAxes(svg,L,d,scale,w,h,glyphScale,p){
   svg.replaceChildren();svg.setAttribute("xmlns",NS);svg.setAttribute("width",w);svg.setAttribute("height",h);svg.setAttribute("viewBox","0 0 "+w+" "+h);
   const r=L.rect,fg=p.axisColor,group=el("g",{fill:fg});svg.append(group);
-  const add=(tag,attrs,txt)=>group.append(el(tag,attrs,txt)),text=(x,y,txt,font,size,attrs={})=>mathText(group,x,y,txt,font,size,attrs);
+  const add=(tag,attrs,txt)=>group.append(el(tag,attrs,txt)),text=(x,y,txt,font,size,attrs={})=>mathText(group,x,y,txt,font,size,attrs,p.mathScale,fg);
+  const outward=(dir,len)=>dir==="in"?0:len;
+  // The normal vector points into the plot/bar; labels stay outside.
+  const tick=(x,y,nx,ny,dir,len)=>{
+   const inside=dir==="out"?0:len,outside=dir==="in"?0:len;
+   add("path",{d:"M"+(x-nx*outside)+" "+(y-ny*outside)+" L"+(x+nx*inside)+" "+(y+ny*inside),stroke:fg,fill:"none"});
+  };
   if(p.showAxes){
    add("rect",{x:r.x,y:r.y,width:r.w,height:r.h,fill:"none",stroke:fg});
    const [loX,hiY]=L.inverse(r.x,r.y),[hiX,loY]=L.inverse(r.x+r.w,r.y+r.h);
-   for(const v of ticks(loX,hiX,p.xTicks,p.xStep)){const x=L.world(v,loY)[0];add("path",{d:"M"+x+" "+(r.y+r.h)+" v5",stroke:fg,fill:"none"});text(x,r.y+r.h+p.tickSize+7,numberLabel(v,p.tickFormat,p.tickDigits),p.tickFont,p.tickSize,{"text-anchor":"middle"});}
-   for(const v of ticks(loY,hiY,p.yTicks,p.yStep)){const y=L.world(loX,v)[1];add("path",{d:"M"+r.x+" "+y+" h-5",stroke:fg,fill:"none"});text(r.x-8,y+p.tickSize*.35,numberLabel(v,p.tickFormat,p.tickDigits),p.tickFont,p.tickSize,{"text-anchor":"end"});}
-   text(r.x+r.w/2,r.y+r.h+p.tickSize+p.axisSize+14,p.xLabel||"x"+(d.coordinates.unit==="unknown"?"":" ("+d.coordinates.unit+")"),p.axisFont,p.axisSize,{"text-anchor":"middle"});
-   const x=r.x-Math.max(51,p.tickSize*4.8),y=r.y+r.h/2;text(x,y,p.yLabel||"y"+(d.coordinates.unit==="unknown"?"":" ("+d.coordinates.unit+")"),p.axisFont,p.axisSize,{"text-anchor":"middle",transform:"rotate(-90 "+x+" "+y+")"});
+   const xMajor=p.xTickShow?ticks(loX,hiX,p.xTicks,p.xStep):[],yMajor=p.yTickShow?ticks(loY,hiY,p.yTicks,p.yStep):[];
+   const xOut=p.xTickShow?outward(p.xTickDirection,Math.max(p.xTickLength,p.xMinorStep>0?p.xMinorLength:0)):0,yOut=p.yTickShow?outward(p.yTickDirection,Math.max(p.yTickLength,p.yMinorStep>0?p.yMinorLength:0)):0;
+   const xt=(v,len)=>{const x=L.world(v,loY)[0];tick(x,r.y+r.h,0,-1,p.xTickDirection,len);if(p.topTicks)tick(x,r.y,0,1,p.xTickDirection,len);};
+   const yt=(v,len)=>{const y=L.world(loX,v)[1];tick(r.x,y,1,0,p.yTickDirection,len);if(p.rightTicks)tick(r.x+r.w,y,-1,0,p.yTickDirection,len);};
+   if(p.xTickShow)for(const v of minorTicks(loX,hiX,p.xMinorStep,xMajor))xt(v,p.xMinorLength);
+   if(p.yTickShow)for(const v of minorTicks(loY,hiY,p.yMinorStep,yMajor))yt(v,p.yMinorLength);
+   let yw=0;
+   for(const v of xMajor){xt(v,p.xTickLength);const x=L.world(v,loY)[0];text(x,r.y+r.h+xOut+p.tickSize+4,numberLabel(v,p.xTickFormat,p.xTickDigits),p.tickFont,p.tickSize,{"text-anchor":"middle"});}
+   for(const v of yMajor){yt(v,p.yTickLength);const y=L.world(loX,v)[1],label=numberLabel(v,p.yTickFormat,p.yTickDigits);yw=Math.max(yw,richParts(label,p.tickFont,p.tickSize,p.mathScale,fg).w);text(r.x-yOut-5,y+p.tickSize*.35,label,p.tickFont,p.tickSize,{"text-anchor":"end"});}
+   if(p.xLabelShow)text(r.x+r.w/2+p.xLabelDX,r.y+r.h+(p.xTickShow?xOut+p.tickSize+8:0)+p.axisSize+p.xLabelDY,p.xLabel||"x"+(d.coordinates.unit==="unknown"?"":" ("+d.coordinates.unit+")"),p.axisFont,p.axisSize,{"text-anchor":"middle"});
+   if(p.yLabelShow){const x=r.x-(p.yTickShow?yOut+yw+10:0)-p.axisSize*.4+p.yLabelDX,y=r.y+r.h/2+p.yLabelDY;text(x,y,p.yLabel||"y"+(d.coordinates.unit==="unknown"?"":" ("+d.coordinates.unit+")"),p.axisFont,p.axisSize,{"text-anchor":"middle",transform:"rotate(-90 "+x+" "+y+")"});}
   }
   for(const bar of barLayout(r,scale,glyphScale,p,L.margin)){
    const {x,y,h,width,scale:s,glyph,title}=bar,fs=glyph?p.glyphBarSize:p.barSize,font=glyph?p.glyphBarFont:p.barFont,mode=glyph?p.glyphBarFormat:p.barFormat,digits=glyph?p.glyphBarDigits:p.barDigits;
-   add("rect",{x,y,width,height:h,stroke:fg,fill:"none"});
-   for(let k=0;k<p.barTicks;k++){const py=y+h*k/(p.barTicks-1),v=scaleValue(1-k/(p.barTicks-1),s);add("path",{d:"M"+(x+width)+" "+py+" h4",stroke:fg});text(x+width+7,py+fs*.35,numberLabel(v,mode,digits),font,fs);}
-   text(x+width/2,y-8,(glyph?p.glyphLabel:p.mapLabel)||(glyph?title:d.quantity)+(s.unit==="unknown"?"":" ("+s.unit+")"),font,fs,{"text-anchor":"middle"});
+   const count=glyph?p.glyphBarTicks:p.barTicks,dir=glyph?p.glyphBarTickDirection:p.barTickDirection,len=glyph?p.glyphBarTickLength:p.barTickLength,frame=glyph?p.glyphBarFrameWidth:p.barFrameWidth,left=p.barSide==="left",edge=left?x:x+width,normal=left?1:-1;
+   if(frame>0)add("rect",{x,y,width,height:h,stroke:fg,"stroke-width":frame,fill:"none"});
+   for(let k=0;k<count;k++){const py=y+h*k/(count-1),v=scaleValue(1-k/(count-1),s);tick(edge,py,normal,0,dir,len);text(edge-normal*(outward(dir,len)+5),py+fs*.35,numberLabel(v,mode,digits),font,fs,{"text-anchor":left?"end":"start"});}
+   if(glyph?p.glyphLabelShow:p.barLabelShow)text(x+width/2,y-8,(glyph?p.glyphLabel:p.mapLabel)||(glyph?title:d.quantity)+(s.unit==="unknown"?"":" ("+s.unit+")"),glyph?p.glyphBarLabelFont:p.barLabelFont,glyph?p.glyphBarLabelSize:p.barLabelSize,{"text-anchor":"middle"});
   }
   if(scale.resolvedMin===null)text(r.x+r.w/2,r.y+r.h/2,"No valid samples",p.tickFont,p.tickSize,{"text-anchor":"middle"});
  }
@@ -195,7 +282,7 @@ export function validatePlotLayout(descriptor,spec,w,h){
  const L=layout(gridGeometry(descriptor).bounds,w,h,spec.aspect,spec.view,spec.presentation,spec.glyphs?.colorScale),r=L.rect,p=spec.presentation;
  const bars=barLayout(r,spec.colorScale,spec.glyphs?.colorScale,p,L.margin);
  if(bars.some(b=>!Number.isFinite(b.h)||b.h<1))throw Error("Plot area too small for colorbars");
- if(p?.showAxes){const [loX,hiY]=L.inverse(r.x,r.y),[hiX,loY]=L.inverse(r.x+r.w,r.y+r.h);if(![loX,hiX,loY,hiY].every(Number.isFinite))throw Error("Nonfinite visible axis range");ticks(loX,hiX,p.xTicks,p.xStep);ticks(loY,hiY,p.yTicks,p.yStep);}
+ if(p?.showAxes){const [loX,hiY]=L.inverse(r.x,r.y),[hiX,loY]=L.inverse(r.x+r.w,r.y+r.h);if(![loX,hiX,loY,hiY].every(Number.isFinite))throw Error("Nonfinite visible axis range");if(p.xTickShow){const t=ticks(loX,hiX,p.xTicks,p.xStep);minorTicks(loX,hiX,p.xMinorStep,t);}if(p.yTickShow){const t=ticks(loY,hiY,p.yTicks,p.yStep);minorTicks(loY,hiY,p.yMinorStep,t);}}
  return L;
 }
 function svgOverlay(svg,L,segments,spec,d){
@@ -222,12 +309,13 @@ function svgOverlay(svg,L,segments,spec,d){
 export class SpatialPlot2DBackend {
  constructor(target){this.target=target;this.raster=makeCanvas();this.lines=makeCanvas();this.svg=el("svg");
   this.raster.className="plot-layer";this.lines.className="plot-layer";this.svg.setAttribute("class","plot-layer");
-  target.replaceChildren(this.raster,this.lines,this.svg);this.counts={raster:0,contour:0,overlay:0,layout:0};this.completedRevision=null;
+  target.replaceChildren(this.raster,this.lines,this.svg);this.counts={raster:0,contour:0,overlay:0,layout:0};this.completedRevision=null;this.selectedAnnotation=-1;
   this.observer=new ResizeObserver(()=>this.schedule());this.observer.observe(target);
   this.onResize=()=>this.schedule();window.addEventListener("resize",this.onResize);
  }
  setSpec(spec,data,revision){if(!this.data||spec.fieldId!==this.spec?.fieldId||spec.fieldRevision!==this.spec?.fieldRevision){this.data=data;this.geo=gridGeometry(data.descriptor);this.cancelContour();this.segmentKey=null;this.rasterKey=null;}
   this.spec=structuredClone(spec);this.spec.linkedSelection=this.linkedSelection||[];this.revision=revision;this.schedule();}
+ setSelectedAnnotation(index){if(this.selectedAnnotation!==index){this.selectedAnnotation=index;this.axisKey=null;this.schedule();}}
  setLinkedSelection(ids){this.linkedSelection=ids.slice();if(this.spec)this.spec.linkedSelection=this.linkedSelection;this.schedule();}
  cancelContour(){if(this.contourWorker){this.contourWorker.terminate();this.contourWorker=null;}this.pendingContour=null;this.contourFailure=null;}
  acceptContours(key,packed){this.segments=[];for(let i=0;i<packed.length;i+=5)this.segments.push({a:[packed[i],packed[i+1]],b:[packed[i+2],packed[i+3]],level:packed[i+4]});this.segmentKey=key;}
@@ -260,12 +348,12 @@ export class SpatialPlot2DBackend {
    }
   }else if(this.pendingContour)this.cancelContour();
   const contourReady=!this.spec.contours.visible||this.segmentKey===segmentKey;
-  const rkey=JSON.stringify([sizeKey,this.spec.fieldId,this.spec.fieldRevision,scale,this.spec.showMap,this.spec.glyphs?.colorScale,this.spec.presentation?[this.spec.presentation.showMapBar,this.spec.presentation.showGlyphBar,this.spec.presentation.barSide,this.spec.presentation.barWidth,this.spec.presentation.barLength,this.spec.presentation.barSize,this.spec.presentation.glyphBarSize,this.spec.presentation.marginLeft]:null]);
+  const rkey=JSON.stringify([sizeKey,this.spec.fieldId,this.spec.fieldRevision,scale,this.spec.showMap,this.spec.glyphs?.colorScale,barLayout(L.rect,scale,this.spec.glyphs?.colorScale,L.presentation,L.margin).map(b=>[b.x,b.y,b.h,b.width])]);
   if(resized||rkey!==this.rasterKey){const t=performance.now();raster(this.raster,L,this.geo,this.data.arrays,scale,ratio,this.spec.glyphs?.colorScale,this.spec.showMap!==false);this.rasterKey=rkey;this.counts.raster++;rasterMs=performance.now()-t;}
   const okey=JSON.stringify([sizeKey,segmentKey,this.spec.contours,contourReady,this.spec.atoms,this.spec.glyphs,this.spec.linkedSelection]);
   if(resized||okey!==this.overlayKey){const t=performance.now();drawLines(this.lines,L,contourReady?(this.segments||[]):[],this.spec,ratio,this.data.descriptor);this.overlayKey=okey;this.counts.overlay++;overlayMs=performance.now()-t;}
   const akey=JSON.stringify([sizeKey,scale,this.data.descriptor.coordinates.unit,this.data.descriptor.unit,this.spec.glyphs?.colorScale,this.spec.presentation,this.spec.title,this.spec.panelLabel,this.spec.annotation,this.spec.annotationX,this.spec.annotationY,this.spec.annotationSize,this.spec.annotations,this.spec.marks]);
-  if(akey!==this.axisKey){const t=performance.now();axes(this.svg,L,this.data.descriptor,scale,w,h,this.spec.glyphs?.colorScale);decorate(this.svg,L,this.spec);this.axisKey=akey;this.counts.layout++;axesMs=performance.now()-t;}
+  if(akey!==this.axisKey){const t=performance.now();axes(this.svg,L,this.data.descriptor,scale,w,h,this.spec.glyphs?.colorScale);decorate(this.svg,L,this.spec,this.selectedAnnotation);this.axisKey=akey;this.counts.layout++;axesMs=performance.now()-t;}
   this.lastTiming={revision:this.revision,rasterMs,overlayMs,axesMs,totalMs:performance.now()-started};this.L=L;this.completedRevision=contourReady?this.revision:null;return contourReady;
  }
  flush(revision=this.revision){if(this.raf){cancelAnimationFrame(this.raf);this.raf=0;}if(!this.render()||this.completedRevision!==revision)throw Error("Current revision not rendered");}
@@ -276,7 +364,7 @@ export class SpatialPlot2DBackend {
   if(!Number.isInteger(w)||!Number.isInteger(h)||w<220||h<180||w*h>MAX_EXPORT_PIXELS)throw Error("Invalid export dimensions");
   const spec=structuredClone(this.spec),data=this.data,g=this.geo,L=layout(g.bounds,w,h,spec.aspect,spec.view,spec.presentation,spec.glyphs?.colorScale),layer=makeCanvas(),svg=el("svg");
   resizeCanvas(layer,w,h);raster(layer,L,g,data.arrays,spec.colorScale,1,spec.glyphs?.colorScale,spec.showMap!==false);
-  axes(svg,L,data.descriptor,spec.colorScale,w,h,spec.glyphs?.colorScale);decorate(svg,L,spec);svgOverlay(svg,L,this.segments||[],spec,data.descriptor);
+  axes(svg,L,data.descriptor,spec.colorScale,w,h,spec.glyphs?.colorScale);decorate(svg,L,spec,-2);svgOverlay(svg,L,this.segments||[],spec,data.descriptor);
   return {raster:layer,svg,width:w,height:h};
  }
  async export(format="png",options={}){
@@ -285,7 +373,7 @@ export class SpatialPlot2DBackend {
   if(!Number.isInteger(w)||!Number.isInteger(h)||w<220||h<180||w*h>MAX_EXPORT_PIXELS)throw Error("Export dimensions outside 8,000,000 pixel budget");
   const spec=structuredClone(this.spec),data=this.data,g=this.geo,L=layout(g.bounds,w,h,spec.aspect,spec.view,spec.presentation,spec.glyphs?.colorScale),out=makeCanvas(),layer=makeCanvas(),overlay=makeCanvas(),svg=el("svg");
   for(const c of [out,layer,overlay])resizeCanvas(c,w,h);
-  raster(layer,L,g,data.arrays,spec.colorScale,1,spec.glyphs?.colorScale,spec.showMap!==false);drawLines(overlay,L,this.segments||[],spec,1,data.descriptor);axes(svg,L,data.descriptor,spec.colorScale,w,h,spec.glyphs?.colorScale);decorate(svg,L,spec);
+  raster(layer,L,g,data.arrays,spec.colorScale,1,spec.glyphs?.colorScale,spec.showMap!==false);drawLines(overlay,L,this.segments||[],spec,1,data.descriptor);axes(svg,L,data.descriptor,spec.colorScale,w,h,spec.glyphs?.colorScale);decorate(svg,L,spec,-2);
   const ctx=out.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,w,h);ctx.drawImage(layer,0,0);ctx.drawImage(overlay,0,0);
   const url=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)],{type:"image/svg+xml;charset=utf-8"}));
   try{const img=new Image();img.src=url;await img.decode();ctx.drawImage(img,0,0);}finally{URL.revokeObjectURL(url);}

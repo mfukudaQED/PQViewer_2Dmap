@@ -147,3 +147,8 @@ body.popout #main .plotBox{display:none}
 #controlPanel>summary button{margin-left:0}#controlPanel>summary #collapseAll{margin-left:auto}#controlPanel>summary{flex-wrap:wrap;padding-left:0}#controlPanel>summary::before{display:none}
 #controlPanel>summary{cursor:default}body.popout #controlPanel>summary{display:flex}body.popout #controlPanel>summary label{display:none}
 .demoPicker{position:relative;display:inline-flex}#demoMenu{position:absolute;left:0;top:100%;z-index:100;display:grid;gap:4px;min-width:140px;padding:5px;background:#fff;border:1px solid #999;border-radius:6px;box-shadow:0 2px 8px #0002}#demoMenu button{text-align:left;white-space:nowrap}
+
+/* Annotation hit targets are interactive; axes and export layers remain inert. */
+.plotBox svg .annotation-hit{pointer-events:all;cursor:move}
+.plotBox svg .annotation-handle{pointer-events:all;cursor:grab}
+.plotBox svg [data-annotation-action="resize"]{cursor:nwse-resize}

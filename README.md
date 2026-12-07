@@ -29,7 +29,7 @@ python3 -m http.server 8000 --bind 127.0.0.1
 
 Open http://localhost:8000/. The Demo menu offers scalar, contour, vector, tensor and multiplot examples. Load your own file by drag-and-drop or Open. Add, duplicate, delete or select plots in Plot Manager. Click the top-right gear to show or hide the Control Panel; Ctrl/Cmd-click the gear to detach it. Basic, Advanced and Expert change control visibility only. The magnifier opens function search across all detail levels.
 
-GitHub Pages: after publishing the public candidate to the repository main branch, choose Settings → Pages → Deploy from a branch → main → /(root). The planned site is https://mfukudaqed.github.io/PQViewer_2Dmap/ (not live until deployed).
+GitHub Pages: after publishing the public candidate to the repository main branch, choose Settings → Pages → Deploy from a branch → main → /(root). The public viewer is available at https://mfukudaqed.github.io/PQViewer_2Dmap/. A new local candidate is not live until deployed.
 
 ### Data format
 
@@ -57,11 +57,13 @@ Regular coordinate spacing is required for tables. Missing values and missing po
 
 Set the active plot, palette, color range, contours, axes, colorbar, glyphs and text boxes. Shared axes use the union of grid extents, with free aspect and pan/zoom disabled while sharing. Shared colors require the same quantity, unit and normalization; the first plot palette and combined value range are used. Config files preserve settings, marks and annotations for the currently loaded plot arrangement, not the numerical datasets.
 
+Revision 03 adds independent X/Y label and tick controls, major/minor tick spacing, inward/outward/both directions, top/right ticks, mixed TeX and text, Math Scale, independent map/glyph colorbar formatting and geometry, title/panel label controls, and draggable text boxes with rotation and scaling. Text-box handles are excluded from PNG/PDF. New figures use inward ticks; old configs retain their legacy defaults where possible.
+
 **PDF** embeds raster map/colorbars, vector contours, glyph geometry, axes and text; MathJax labels are vector outlines. Physical page width and raster dimensions are configurable. Ordinary PDF text uses standard PDF fonts; arbitrary Unicode labels and font embedding are not yet guaranteed. SVG file export is intentionally not provided.
 
 ## Current status
 
-M2 Revision 02 preview: independent viewer, up to eight plots, vector/tensor overlays, multi-panel PNG and hybrid PDF. Desktop Chromium, touch emulation and Control window tested. Physical iOS/Safari and maximum-size stress tests remain unverified. PQViewer_3DXR transfer, direct Cube/FieldCube slicing, and live synchronization are later milestones.
+M2 Revision 03 preview candidate: independent viewer, up to eight plots, vector/tensor overlays, multi-panel PNG and hybrid PDF. Desktop Chromium, touch emulation and Control window tested. Physical iOS/Safari and maximum-size stress tests remain unverified. PQViewer_3DXR transfer, direct Cube/FieldCube slicing, and live synchronization are later milestones.
 
 ## License
 
