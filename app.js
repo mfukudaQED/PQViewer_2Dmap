@@ -84,33 +84,82 @@ function change(p){try{commit(data,{...settings,...p});}catch(e){writeControls()
 function install(d,name){const wasLog=settings.normalization==="log";commit(d,{...settings,zoom:1,x:0,y:0,...(settings.normalization==="log"&&!(d.descriptor.statistics.min>0)?{normalization:"linear"}:{})},{newSource:true});sourceName=name;saveActive();refreshList();say("Loaded "+name+(settings.normalization==="linear"&&wasLog?" · Log color reset to linear for nonpositive data":""));}
 function opts(){return {format:refs.inputFormat.value,stride:Number(refs.glyphStride.value),column:Number(refs.valueColumn.value),quantity:refs.quantity.value.trim()||"Value",unit:refs.unit.value.trim()||"unknown",coordUnit:refs.coordUnit.value.trim()||"unknown",x0:Number(refs.x0.value),y0:Number(refs.y0.value),dx:Number(refs.dx.value),dy:Number(refs.dy.value)};}
 async function open(f){if(!f)return;const g=++loadGeneration,target=active;try{if(f.size>64*1024*1024)throw Error("Input exceeds 64 MiB");const text=await f.text();if(g!==loadGeneration||target!==active)return;const d=parseGrid(text,f.name,opts());install(d,f.name);raw={text,name:f.name};saveActive();}catch(e){if(g===loadGeneration)fail(e);}}
-function demo(){++loadGeneration;try{install(prepareGrid(demoGrid()),"Synthetic demo");raw=null;saveActive();}catch(e){fail(e);}}
+function demoData(kind){
+ if(kind===0)return prepareGrid(demoGrid());
+ const rows=[];for(let j=0;j<41;j++)for(let i=0;i<41;i++){const x=(i-20)/5,y=(j-20)/5,r=x*x+y*y;
+ const v=kind===1?[Math.cos(x)*Math.sin(y)*Math.exp(-r/20)]:kind===2?[-y*Math.exp(-r/16),x*Math.exp(-r/16)]:[Math.cos(x),.5*Math.sin(x+y),Math.sin(y)];
+ rows.push([x,y,...v].join(" "));}
+ return parseGrid(rows.join("\n"),"demo.dat",{format:kind===2?"vector":kind===3?"tensor":"auto",stride:5,column:3,quantity:kind===2?"Synthetic vector":kind===3?"Synthetic tensor":"Synthetic contour",unit:"a.u.",coordUnit:"Å"});
+}
+function demo(kind){
+ ++loadGeneration;
+ try{
+  const kinds=kind===4?[0,1,2,3]:[kind],names=["Scalar field","Contour","Vector field","Tensor field"],prepared=kinds.map(k=>({data:demoData(k),settings:{...base,showMap:k!==1,contours:k<2,zeroContour:k===1,showGlyphs:k>=2,title:names[k]}}));
+  // Replace the active plot only, except the explicit multiplot demonstration.
+  if(kind===4){if(plots.length>5)throw Error("Multiplot demo requires room for three additional plots (maximum eight)");refs.multiShareX.checked=refs.multiShareY.checked=refs.multiShareColor.checked=false;refs.multiCols.value="2";}
+  for(let i=0;i<prepared.length;i++){
+   if(i)addPlot();
+   const k=kinds[i],p=prepared[i];commit(p.data,p.settings,{newSource:true});sourceName="Demo: "+names[k];raw=null;saveActive();refreshList();
+  }
+  layoutGrid();say("Loaded "+(kind===4?"Demo: Multiplot":sourceName));
+ }catch(e){fail(e);}
+}
 file.addEventListener("change",()=>{open(file.files[0]);file.value="";});
-$("openFile").onclick=()=>file.click();$("demo").onclick=demo;
+$("openFile").onclick=()=>file.click();
+const demoMenu=$("demoMenu"),demoButton=$("demo");
+function showDemoMenu(open){demoMenu.hidden=!open;demoButton.setAttribute("aria-expanded",String(open));}
+demoButton.onclick=()=>showDemoMenu(demoMenu.hidden);
+demoMenu.addEventListener("click",e=>{const b=e.target.closest("[data-demo]");if(b){showDemoMenu(false);demo(Number(b.dataset.demo));}});
+document.addEventListener("click",e=>{if(!e.target.closest(".demoPicker"))showDemoMenu(false);});
 const drop=$("drop");for(const type of ["dragover","dragenter"])drop.addEventListener(type,e=>{e.preventDefault();drop.classList.add("drag");});
 drop.addEventListener("dragleave",()=>drop.classList.remove("drag"));
 drop.addEventListener("drop",e=>{e.preventDefault();drop.classList.remove("drag");open(e.dataTransfer.files[0]);});
 refs.reloadData.onclick=()=>{try{if(!raw)throw Error("Load a data file first");install(parseGrid(raw.text,raw.name,opts()),raw.name);}catch(e){fail(e);}};
 for(const e of controls)e.addEventListener("change",()=>change({[e.dataset.setting]:e.type==="checkbox"?e.checked:e.type==="number"?Number(e.value):e.value}));
-function fold(node,head,cls,toggleCls){const b=document.createElement("button");b.type="button";b.className=toggleCls;head.prepend(b);const set=closed=>{node.classList.toggle(cls,closed);b.textContent=closed?"+":"−";b.setAttribute("aria-expanded",String(!closed));};set(false);head.addEventListener("click",e=>{if(e.target.closest(".helpBtn"))return;set(!node.classList.contains(cls));});return set;}
+function fold(node,head,cls,toggleCls){const b=document.createElement("button");b.type="button";b.className=toggleCls;head.prepend(b);const set=closed=>{node.classList.toggle(cls,closed);b.textContent=closed?"+":"−";b.setAttribute("aria-expanded",String(!closed));};b.setAttribute("aria-label","Toggle "+head.textContent);set(false);head.addEventListener("click",e=>{if(e.target.closest(".helpBtn"))return;set(!node.classList.contains(cls));});return set;}
 const folds=[...panel.querySelectorAll(".grp")].map(g=>fold(g,g.querySelector(":scope > h4"),"grpCollapsed","grpToggle"));
 const subfolds=[...panel.querySelectorAll(".subgrp")].map(g=>fold(g,g.querySelector(":scope > .subTitle"),"subCollapsed","subToggle"));
-refs.collapseAll.onclick=e=>{e.preventDefault();folds.forEach(f=>f(true));subfolds.forEach(f=>f(true));};
+refs.collapseAll.onclick=e=>{e.preventDefault();e.stopPropagation();folds.forEach(f=>f(true));subfolds.forEach(f=>f(true));};
 refs.panelPos.onclick=e=>e.stopPropagation();
 refs.panelPos.onchange=()=>{main.classList.toggle("mainBottom",refs.panelPos.value==="bottom");renderer?.schedule();};
-panel.addEventListener("toggle",()=>{main.classList.toggle("panelCollapsed",!panel.open);renderer?.schedule();});
-function search(){const q=refs.panelSearch.value.trim().toLowerCase();[...panel.querySelectorAll(".grp")].forEach((g,i)=>{const matches=!q||g.textContent.toLowerCase().includes(q)||[...g.querySelectorAll("input,select")].some(e=>(e.dataset.setting||e.id).toLowerCase().includes(q));g.classList.toggle("searchHidden",!matches);if(q&&matches){folds[i](false);for(const sub of g.querySelectorAll(".subgrp")){const index=[...panel.querySelectorAll(".subgrp")].indexOf(sub);subfolds[index](false);}}});}
-refs.panelSearch.oninput=search;refs.panelSearchClear.onclick=()=>{refs.panelSearch.value="";search();};
-function restorePanel(){if(!popup)return;const peer=popup;popup=null;clearInterval(popupTimer);popupTimer=null;main.append(panel);main.classList.remove("detached");panel.open=true;renderer?.schedule();try{if(!peer.closed)peer.close();}catch{}$("popout").textContent="Open Control window";}
+function updatePanel(){main.classList.toggle("panelCollapsed",!panel.open);const b=$("controlToggle");b.classList.toggle("active",panel.open||!!popup);b.setAttribute("aria-expanded",String(panel.open||!!popup));for(const p of plots)p.renderer.schedule();}
+panel.addEventListener("toggle",updatePanel);
+const groups=[...panel.querySelectorAll(".grp")],subs=[...panel.querySelectorAll(".subgrp")];
+const expert=new Set("multiShareX multiShareY multiShareColor x0 y0 dx dy normalization manualLevels marginLeft marginRight marginTop marginBottom tickFormat tickDigits glyphNormalize glyphRange glyphMin glyphMax pdfWidthMM".split(" "));
+const basic=new Set("plotList sourceInfo addPlot dupPlot delPlot activePlot title panelLabel inputFormat showMap colormapId paletteSample reverse rangeMode min max contours count contourColor showAxes xLabel yLabel aspect showMapBar mapLabel showGlyphs showAtoms zoomIn zoomOut fit cursor".split(" "));
+const detailItems=[];
+for(const g of groups)for(const item of g.querySelectorAll(".grid > *, .subgrp > *")){
+ if(item.matches(".subgrp,.subTitle"))continue;
+ const control=item.matches("input,select,button")?item:item.querySelector("input,select,button");
+ const key=control?.dataset.setting||control?.id||item.id;
+ const level=expert.has(key)?2:basic.has(key)||item.classList.contains("stylePicker")?0:1;
+ detailItems.push({item,level,key:key||""});
+}
+let detail=0;
+function search(){
+ const q=refs.controlSearchInput.value.trim().toLowerCase();
+ for(const {item,level,key} of detailItems){const match=!q||(item.textContent+" "+key+" "+item.closest(".grp").querySelector("h4").textContent).toLowerCase().includes(q);item.classList.toggle("detailHidden",!q&&level>detail);item.classList.toggle("searchHidden",!match);}
+ for(const sub of subs){const visible=detailItems.some(x=>sub.contains(x.item)&&!x.item.matches(".detailHidden,.searchHidden"));sub.classList.toggle("detailHidden",!visible);if(q&&visible)subfolds[subs.indexOf(sub)](false);}
+ groups.forEach((g,i)=>{const visible=detailItems.some(x=>g.contains(x.item)&&!x.item.matches(".detailHidden,.searchHidden"));g.classList.toggle("detailHidden",!visible);if(q&&visible)folds[i](false);});
+ refs.controlSearchStatus.textContent=q?groups.filter(g=>!g.classList.contains("detailHidden")).length+" matching panels (all detail levels)":"Type to filter controls. Ctrl+/ focuses this box.";
+}
+for(const b of panel.querySelectorAll("[data-pqv-detail]"))b.onclick=()=>{detail=["basic","advanced","expert"].indexOf(b.dataset.pqvDetail);for(const q of panel.querySelectorAll("[data-pqv-detail]"))q.setAttribute("aria-pressed",String(q===b));search();};
+function setSearchOpen(open){refs.controlSearchBox.hidden=!open;refs.controlSearchToggle.setAttribute("aria-expanded",String(open));if(open)refs.controlSearchInput.focus();else{refs.controlSearchInput.value="";search();}}
+refs.controlSearchToggle.onclick=e=>{e.preventDefault();e.stopPropagation();setSearchOpen(refs.controlSearchBox.hidden);};
+refs.controlSearchInput.oninput=search;refs.controlSearchClear.onclick=()=>{refs.controlSearchInput.value="";search();refs.controlSearchInput.focus();};
+function searchShortcut(e){if((e.ctrlKey||e.metaKey)&&e.key==="/"){e.preventDefault();panel.open=true;setSearchOpen(true);}}
+document.addEventListener("keydown",searchShortcut);panel.addEventListener("keydown",e=>{if(panel.ownerDocument!==document)searchShortcut(e);});
+search();
+function restorePanel(){if(!popup)return;const peer=popup;popup=null;clearInterval(popupTimer);popupTimer=null;main.append(panel);main.classList.remove("detached");panel.open=true;renderer?.schedule();try{if(!peer.closed)peer.close();}catch{}updatePanel();}
 function openPanel(){
- if(popup){try{popup.focus();return;}catch{restorePanel();}}
- const url=new URL("./panel-control.html",location.href);url.hash=crypto.randomUUID();
+ if(popup){try{if(!popup.closed){popup.focus();return;}}catch{}restorePanel();}
+ const url=new URL("./panel-control.html",location.href);url.hash=Array.from(crypto.getRandomValues(new Uint32Array(4)),v=>v.toString(16).padStart(8,"0")).join("");
  const peer=window.open(url.href,"_blank","popup,width=520,height=800");if(!peer){say("Popup blocked; use the embedded Control Panel.");return;}
- popup=peer;$("popout").textContent="Focus Control window";
- const attach=()=>{if(popup!==peer)return;try{if(peer.closed){restorePanel();return;}if(peer.location.origin!==url.origin||peer.location.pathname!==url.pathname||peer.location.hash!==url.hash){if(peer.location.href!=="about:blank")restorePanel();return;}const target=peer.document.getElementById("main");if(!target)return;if(panel.ownerDocument!==peer.document){target.append(panel);panel.open=true;main.classList.add("detached");peer.addEventListener("pagehide",restorePanel,{once:true});renderer?.schedule();}}catch{restorePanel();}};
+ popup=peer;updatePanel();
+ const attach=()=>{if(popup!==peer)return;try{if(peer.closed){restorePanel();return;}if(peer.location.origin!==url.origin||peer.location.pathname!==url.pathname||peer.location.hash!==url.hash){if(peer.location.href!=="about:blank")restorePanel();return;}const target=peer.document.getElementById("main");if(!target)return;if(panel.ownerDocument!==peer.document){target.append(panel);panel.open=true;main.classList.add("detached");updatePanel();peer.addEventListener("pagehide",restorePanel,{once:true});renderer?.schedule();}}catch{restorePanel();}};
  popupTimer=setInterval(attach,180);attach();
 }
-$("popout").onclick=openPanel;$("controlToggle").onclick=e=>{if(e.ctrlKey||e.metaKey){openPanel();return;}if(popup){restorePanel();return;}panel.open=!panel.open;};
+$("controlToggle").onclick=e=>{if(e.ctrlKey||e.metaKey){openPanel();return;}if(popup){restorePanel();return;}panel.open=!panel.open;updatePanel();};
 panel.querySelector("summary").addEventListener("click",e=>{if(e.ctrlKey||e.metaKey){e.preventDefault();openPanel();}});
 window.addEventListener("pagehide",restorePanel);
 function fit(){change({zoom:1,x:0,y:0});}

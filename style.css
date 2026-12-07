@@ -101,3 +101,49 @@ body.popout #main .plotBox{display:none}
 .presetToolbar{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 
 #plotGrid{display:grid;overflow:auto;align-content:stretch;min-height:350px;touch-action:pan-y}#plotGrid .plotCell{position:relative;min-width:0;min-height:300px;overflow:hidden;background:white;touch-action:none;outline:1px solid #ddd;outline-offset:-1px}#plotGrid .plotCell.active{outline:2px solid #1976d2;outline-offset:-2px}.plotCell canvas,.plotCell svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.plotRow{display:grid;grid-template-columns:1fr auto;gap:6px;border-bottom:1px solid #eee;padding:3px 0}.plotRow button{text-align:left}.paletteMenu{max-height:220px;overflow:auto;width:160px}.paletteMenu button{width:100%;display:flex;flex-direction:column;gap:2px;margin:2px 0}.paletteMenu .swatch{width:100%;height:12px;border:1px solid #ccc}.paletteMenu[hidden]{display:none!important}@media(max-width:760px){#plotGrid{height:auto!important;min-height:350px;grid-template-columns:1fr!important;grid-auto-rows:minmax(440px,1fr)!important}}
+
+/* Control UI rules reused from PQViewer_3DXR viewer3d/preview/index.html. */
+.pqcaPanelIconBtn{
+  width:36px;
+  height:36px;
+  padding:0;
+  border-radius:10px;
+  border:1px solid rgba(0,0,0,.45);
+  background:rgba(255,255,255,.92);
+  color:#222;
+  box-shadow:0 2px 10px rgba(0,0,0,.18);
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  cursor:pointer;
+  backdrop-filter:blur(4px);
+}
+.pqcaPanelIconBtn svg{width:24px;height:24px;display:block;}
+.pqcaPanelIconBtn svg path,
+.pqcaPanelIconBtn svg circle,
+.pqcaPanelIconBtn svg line,
+.pqcaPanelIconBtn svg polyline{
+  fill:none;stroke:currentColor;stroke-width:1.45;stroke-linecap:round;stroke-linejoin:round;
+}
+.pqcaPanelIconBtn.active{
+  background:#1976d2;color:#fff;border-color:#0d47a1;
+  box-shadow:0 0 0 2px rgba(255,255,255,.95),0 0 14px rgba(25,118,210,.72);
+}
+.iconBtn{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border-radius:7px;vertical-align:middle}
+.controlSearchBox{position:sticky;top:0;z-index:30;display:flex;gap:7px 8px;align-items:center;flex-wrap:wrap;box-sizing:border-box;margin:7px 0 8px;padding:7px 8px;border:1px solid rgba(25,118,210,.28);border-radius:9px;background:rgba(246,250,255,.96);box-shadow:0 1px 5px rgba(0,0,0,.06)}
+.controlSearchLabel{flex:1 1 220px;min-width:0;font-weight:700}
+#controlSearchInput{flex:1 1 13em;min-width:10em;max-width:100%;box-sizing:border-box}
+#controlSearchClear{flex:0 0 auto}
+.controlSearchStatus{flex:1 1 100%}
+#pqvSettingsDetail{border:1px solid #ddd;border-radius:6px;padding:6px 8px;margin:0 0 4px}
+#pqvSettingsDetail .pqvPluginUiRow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}
+#pqvSettingsDetail button[aria-pressed=true]{background:#1976d2;color:white;border-color:#0d47a1}
+.grp h4{margin:-6px -8px 6px;padding:6px 8px;display:flex;align-items:center;gap:6px;cursor:pointer;min-height:28px;box-sizing:border-box;border-radius:7px 7px 0 0;user-select:none}
+.grp h4:hover{background:rgba(255,255,255,.45)}
+.grpToggle{padding:1px 5px;border-radius:5px;font-weight:bold;line-height:1}
+.grpCollapsed h4{margin-bottom:-6px;border-radius:7px}
+.titleRow{display:flex;align-items:center;justify-content:space-between;gap:8px}.detailHidden,[hidden]{display:none!important}
+#main #controlPanel:not([open]){display:none!important}#main.panelCollapsed .plotBox{width:100%;flex:1}
+#controlPanel>summary button{margin-left:0}#controlPanel>summary #collapseAll{margin-left:auto}#controlPanel>summary{flex-wrap:wrap;padding-left:0}#controlPanel>summary::before{display:none}
+#controlPanel>summary{cursor:default}body.popout #controlPanel>summary{display:flex}body.popout #controlPanel>summary label{display:none}
+.demoPicker{position:relative;display:inline-flex}#demoMenu{position:absolute;left:0;top:100%;z-index:100;display:grid;gap:4px;min-width:140px;padding:5px;background:#fff;border:1px solid #999;border-radius:6px;box-shadow:0 2px 8px #0002}#demoMenu button{text-align:left;white-space:nowrap}

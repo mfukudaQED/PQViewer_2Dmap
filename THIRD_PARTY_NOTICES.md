@@ -12,3 +12,5 @@ Project-owned source is covered by MPL-2.0. Existing PQViewer_3DXR SpatialPlot2D
 - Reference source: https://github.com/parallax/jsPDF/tree/v3.0.3 and https://github.com/yWorks/svg2pdf.js/tree/v2.5.0.
 
 The public preview excludes private development records, test fixtures and Git history.
+
+M2 Revision 02: Control Panel gear SVG, search button SVG, settings detail buttons and selected UI CSS reused from sibling PQViewer_3DXR `viewer3d/preview/index.html` (MPL-2.0). Adapted event bindings in app.js.

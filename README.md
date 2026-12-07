@@ -14,7 +14,7 @@ A local-data, browser-based scientific plotting application in the PQViewer fami
 
 | Data & scientific plot | Figure editing | Output |
 | --- | --- | --- |
-| CSV, TSV, DAT, TXT, matrix, Field2D JSON | Line-style collapsible Control Panel | PNG |
+| CSV, TSV, DAT, TXT, matrix, Field2D JSON | 3DXR-style collapsible Control Panel | PNG |
 | Heatmap, contours, overlay | Multiple plots, shared axes and color range | Hybrid PDF |
 | Vector arrows, symmetric tensor axes/ellipses | Per-plot settings, MathJax labels, text boxes, marks | Numerical CSV |
 | Nine palettes, masks, log/linear scales | Right/bottom panel or separate Control window | Config JSON |
@@ -27,7 +27,7 @@ Serve the directory locally (ES modules require HTTP):
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-Open http://localhost:8000/. The Demo button loads a synthetic map. Load your own file by drag-and-drop or Open. Add, duplicate, delete or select plots in Plot Manager. Select **Open Control window** or Ctrl/Cmd-click Control Panel to detach it.
+Open http://localhost:8000/. The Demo menu offers scalar, contour, vector, tensor and multiplot examples. Load your own file by drag-and-drop or Open. Add, duplicate, delete or select plots in Plot Manager. Click the top-right gear to show or hide the Control Panel; Ctrl/Cmd-click the gear to detach it. Basic, Advanced and Expert change control visibility only. The magnifier opens function search across all detail levels.
 
 GitHub Pages: after publishing the public candidate to the repository main branch, choose Settings → Pages → Deploy from a branch → main → /(root). The planned site is https://mfukudaqed.github.io/PQViewer_2Dmap/ (not live until deployed).
 
@@ -61,7 +61,7 @@ Set the active plot, palette, color range, contours, axes, colorbar, glyphs and 
 
 ## Current status
 
-M2 preview: independent viewer, up to eight plots, vector/tensor overlays, multi-panel PNG and hybrid PDF. Desktop Chromium, touch emulation and Control window tested. Physical iOS/Safari and maximum-size stress tests remain unverified. PQViewer_3DXR transfer, direct Cube/FieldCube slicing, and live synchronization are later milestones.
+M2 Revision 02 preview: independent viewer, up to eight plots, vector/tensor overlays, multi-panel PNG and hybrid PDF. Desktop Chromium, touch emulation and Control window tested. Physical iOS/Safari and maximum-size stress tests remain unverified. PQViewer_3DXR transfer, direct Cube/FieldCube slicing, and live synchronization are later milestones.
 
 ## License
 

@@ -12,7 +12,7 @@
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-http://localhost:8000/ を開く。DemoまたはOpenでデータを読み込む。Plot Managerで追加・複製・削除・選択、列数と間隔を調整。Control Panelの右/下配置・検索・折りたたみ、Open Control windowまたはCtrl/Cmd+Control Panelによる別窓操作に対応。
+http://localhost:8000/ を開く。Demoではscalar、contour、vector、tensor、multiplotの5種を選択。Openでデータを読み込む。Plot Managerで追加・複製・削除・選択、列数と間隔を調整。右上の歯車でControl Panelを開閉、Ctrl/Cmd＋歯車で別窓化。Basic / Advanced / Expertは設定の表示のみを切り替える。虫眼鏡で全レベルの検索、名称前の+/−で折りたたむ。
 
 Dataのformatを指定する。XYZは座標と値、vectorは座標とvx,vy、tensorは座標とTxx,Txy,Tyy（対称2D）。それぞれユークリッドノルム、フロベニウスノルムをmap表示。欠損はmask、0は有効値。Matrixは起点・刻みを指定。非等間隔/散在点は未対応。CSV出力は描画対象のスカラー値であり、元の全ベクトル/テンソル成分ではない。
 
@@ -20,7 +20,7 @@ Dataのformatを指定する。XYZは座標と値、vectorは座標とvx,vy、te
 
 PDFはmap/colorbarをラスター、等高線・glyph・軸・文字・MathJax数式をベクトルとして保持する。ページ幅mm、画素寸法を指定できる。通常文字はPDF標準フォント、任意Unicode文字/埋込フォントは未保証。SVGファイル出力なし。
 
-M2公開試験版。PC Chromium・タッチエミュレーション・別窓確認済み。実機iOS/Safari・上限負荷は未検証。3DXR直接転送、Cube/FieldCube直接読込、双方向同期は後続。
+M2 Revision 02 公開試験候補。PC Chromium・タッチエミュレーション・別窓確認済み。実機iOS/Safari・上限負荷は未検証。3DXR直接転送、Cube/FieldCube直接読込、双方向同期は後続。
 
 GitHub Pagesは公開用mainをpush後、Settings → Pages → Deploy from a branch → main → /(root) を選択する。
 
