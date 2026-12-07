@@ -67,3 +67,38 @@ export function parseGrid(text,name,options){
  return out;
 }
 export function gridCSV(data){const g=gridGeometry(data.descriptor),{values,mask}=data.arrays,rows=["x,y,value"];for(let j=0;j<g.h;j++)for(let i=0;i<g.w;i++){const k=j*g.w+i;rows.push([...g.world(i,j),mask[k]?values[k]:"NaN"].join(","));}return rows.join("\n")+"\n";}
+
+// Restricted mathematical expression grammar; no JavaScript execution or property access.
+const functions=Object.freeze({sin:Math.sin,cos:Math.cos,tan:Math.tan,asin:Math.asin,acos:Math.acos,atan:Math.atan,atan2:Math.atan2,sinh:Math.sinh,cosh:Math.cosh,tanh:Math.tanh,exp:Math.exp,log:Math.log,log10:Math.log10,sqrt:Math.sqrt,abs:Math.abs,floor:Math.floor,ceil:Math.ceil,sign:Math.sign,min:Math.min,max:Math.max,pow:Math.pow,hypot:Math.hypot});
+export function compileExpression(source){
+ const raw=String(source).trim();if(!raw||raw.length>512)throw Error("Expression length must be 1–512 characters");
+ const tokens=[];let i=0;
+ while(i<raw.length){if(/\s/.test(raw[i])){i++;continue;}const m=raw.slice(i).match(/^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|^[A-Za-z][A-Za-z0-9]*|^\*\*|^[+\-*/%^(),]/);
+  if(!m)throw Error("Invalid expression token: "+raw.slice(i,i+12));tokens.push(m[0]==="**"?"^":m[0]);i+=m[0].length;if(tokens.length>256)throw Error("Expression too complex");}
+ let p=0;
+ const take=t=>tokens[p]===t?(p++,true):false,need=t=>{if(!take(t))throw Error("Expected "+t);};
+ function atom(){const t=tokens[p++];if(t==="("){const a=sum();need(")");return a;}
+  if(t!==undefined&&/^[\d.]/.test(t)){const n=Number(t);if(!Number.isFinite(n))throw Error("Invalid constant");return ()=>n;}
+  if(["x","y","v"].includes(t)){const k=["x","y","v"].indexOf(t);return a=>a[k];}
+  if(t==="pi"||t==="e")return ()=>t==="pi"?Math.PI:Math.E;
+  if(Object.hasOwn(functions,t)){need("(");const args=[sum()];while(take(","))args.push(sum());need(")");const fn=functions[t];if(!["min","max","hypot"].includes(t)&&args.length!==fn.length)throw Error("Wrong number of arguments to "+t);return a=>fn(...args.map(f=>f(a)));}
+  throw Error("Unknown expression token "+(t??"(end)"));
+ }
+ function power(){const a=atom();if(take("^")){const b=unary();return v=>a(v)**b(v);}return a;}
+ function unary(){if(take("+"))return unary();if(take("-")){const a=unary();return v=>-a(v);}return power();}
+ function product(){let a=unary();while(["*","/","%"].includes(tokens[p])){const op=tokens[p++],l=a,b=unary();a=v=>op==="*"?l(v)*b(v):op==="/"?l(v)/b(v):l(v)%b(v);}return a;}
+ function sum(){let a=product();while(["+","-"].includes(tokens[p])){const op=tokens[p++],l=a,b=product();a=v=>op==="+"?l(v)+b(v):l(v)-b(v);}return a;}
+ const run=sum();if(p!==tokens.length)throw Error("Unexpected token "+tokens[p]);return (x,y,v=0)=>run([x,y,v]);
+}
+export function expressionGrid(expression,bounds,dimensions,quantity="Expression",unit="unknown",coordUnit="unknown"){
+ const [xmin,xmax,ymin,ymax]=bounds,[w,h]=dimensions;
+ if(!bounds.every(Number.isFinite)||xmax<=xmin||ymax<=ymin||![w,h].every(n=>Number.isInteger(n)&&n>=2&&n<=512))throw Error("Invalid expression grid");
+ const dx=(xmax-xmin)/(w-1),dy=(ymax-ymin)/(h-1),fn=compileExpression(expression),values=[];
+ for(let j=0;j<h;j++)for(let i=0;i<w;i++){const v=fn(xmin+i*dx,ymin+j*dy);values.push(Number.isFinite(v)?v:null);}
+ return prepareGrid({dimensions:[w,h],coordinates:{origin:[xmin,ymin],stepU:[dx,0],stepV:[0,dy],unit:coordUnit,sampling:"nodes"},quantity,unit,values});
+}
+export function transformScalarGrid(source,expression,quantity,unit){
+ const {descriptor:d,arrays:a}=source,g=gridGeometry(d),fn=compileExpression(expression),values=[];
+ for(let j=0;j<g.h;j++)for(let i=0;i<g.w;i++){const k=j*g.w+i,v=a.mask[k]?fn(...g.world(i,j),a.values[k]):NaN;values.push(Number.isFinite(v)?v:null);}
+ return prepareGrid({dimensions:d.dimensions,coordinates:d.coordinates,quantity,unit,values});
+}

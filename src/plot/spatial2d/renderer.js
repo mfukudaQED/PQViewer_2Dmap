@@ -7,13 +7,71 @@ const fmt=x=>Math.abs(x)>1e4||x!==0&&Math.abs(x)<.001?x.toExponential(2):Number(
 const makeCanvas=()=>document.createElement("canvas");
 const MAX_PIXELS=2000000;
 const MAX_EXPORT_PIXELS=8000000;
-export function layout(bounds,w,h,aspect,view={zoom:1,x:0,y:0},p=null,glyphScale=null){
+// Cache only geometry-derived extents; source values and masks are immutable.
+const geometryCache=new WeakMap(),positiveCache=new WeakMap();
+export function axisGeometry(descriptor){
+ let g=geometryCache.get(descriptor);if(!g){g=gridGeometry(descriptor);geometryCache.set(descriptor,g);}return g;
+}
+function positiveExtent(g,i){
+ const lo=g.bounds[2*i],hi=g.bounds[2*i+1];
+ if(lo>0)return [lo,hi];
+ if(!(hi>0))throw Error("No positive "+["X","Y"][i]+" coordinates");
+ let cache=positiveCache.get(g);if(!cache){cache=[];positiveCache.set(g,cache);}
+ if(cache[i])return cache[i];
+ let min=Infinity;
+ for(let j=0;j<g.h;j++)for(let k=0;k<g.w;k++){const q=g.world(k,j)[i];if(q>0&&q<min)min=q;}
+ if(!(min<hi))throw Error("Log "+["X","Y"][i]+" auto needs two distinct positive nodes; specify positive fixed range");
+ return cache[i]=[min,hi];
+}
+// Clip a convex polygon in physical coordinates before any logarithms.
+function clipPolygon(poly,i,bound,lower){
+ const out=[],inside=p=>lower?p[i]>=bound:p[i]<=bound;
+ for(let k=0;k<poly.length;k++){
+  const a=poly[k],b=poly[(k+1)%poly.length],ia=inside(a),ib=inside(b);
+  if(ia)out.push(a);
+  if(ia!==ib){const t=(bound-a[i])/(b[i]-a[i]),q=[a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])];q[i]=bound;out.push(q);}
+ }return out;
+}
+function hasArea(poly){
+ if(poly.length<3)return false;
+ const o=poly[0],dx=Math.max(...poly.map(p=>Math.abs(p[0]-o[0]))),dy=Math.max(...poly.map(p=>Math.abs(p[1]-o[1])));
+ if(!(dx>0&&dy>0))return false;
+ let sum=0;for(let i=1;i+1<poly.length;i++){const a=poly[i],b=poly[i+1];sum+=((a[0]-o[0])/dx)*((b[1]-o[1])/dy)-((a[1]-o[1])/dy)*((b[0]-o[0])/dx);}
+ return Math.abs(sum)>0;
+}
+export function resolveAxisBounds(g,p,sharedAxis=null){
+ const log=["x","y"].map(k=>p?.[k+"Scale"]==="log"),bounds=g.bounds.slice(),fixed=p?.axisRange==="fixed";
+ if(log.some(Boolean)){
+  let poly=g.corners;
+  for(let i=0;i<2;i++)if(log[i])poly=clipPolygon(poly,i,0,true);
+  if(!hasArea(poly))throw Error("No positive-area field domain for log axes");
+ }
+ for(let i=0;i<2;i++){
+  const k=["x","y"][i],useAuto=sharedAxis===null?!fixed:sharedAxis===k||!fixed;
+  const pair=useAuto?(log[i]?positiveExtent(g,i):g.bounds.slice(2*i,2*i+2)):[p[k+"Min"],p[k+"Max"]];
+  if(!pair.every(Number.isFinite)||!(pair[1]>pair[0])||log[i]&&!(pair[0]>0))throw Error("Invalid "+k.toUpperCase()+" range"+(log[i]?" (log requires positive coordinates)":""));
+  bounds.splice(2*i,2,...pair);
+ }
+ if(!fixed&&log.every(Boolean)){
+  let poly=g.corners;for(let i=0;i<2;i++){poly=clipPolygon(poly,i,bounds[2*i],true);poly=clipPolygon(poly,i,bounds[2*i+1],false);}
+  if(!hasArea(poly))throw Error("Log auto ranges do not overlap the field; specify positive fixed range");
+ }
+ return bounds;
+}
+const isLog=(p,k)=>p?.[k+"Scale"]==="log";
+function axisMap(p,k){
+ const log=isLog(p,k),base=p?.[k+"LogBase"]??10,ln=Math.log(base);
+ if(log&&(!Number.isFinite(base)||base<=1))throw Error("Log base must be finite and > 1");
+ return {log,base,ln,forward:q=>log?(q>0?Math.log(q)/ln:NaN):q,inverse:z=>log?Math.exp(z*ln):z};
+}
+function hasMinor(p,k){return isLog(p,k)?p[k+"LogMinorMode"]!=="off":p[k+"MinorStep"]>0;}
+export function layout(bounds,w,h,aspect,view={zoom:1,x:0,y:0},p=null,glyphScale=null,geo=null){
  if(w<220||h<180)throw Error("Plot area too small");
  const margin={l:64,r:95,t:22,b:52};
  if(p){
   const axes=p.showAxes,bar=p.showMapBar||p.showGlyphBar&&glyphScale;
   const outward=(dir,len)=>dir==="in"?0:len;
-  const xOut=outward(p.xTickDirection,Math.max(p.xTickLength,p.xMinorStep>0?p.xMinorLength:0)),yOut=outward(p.yTickDirection,Math.max(p.yTickLength,p.yMinorStep>0?p.yMinorLength:0));
+  const xOut=outward(p.xTickDirection,Math.max(p.xTickLength,hasMinor(p,"x")?p.xMinorLength:0)),yOut=outward(p.yTickDirection,Math.max(p.yTickLength,hasMinor(p,"y")?p.yMinorLength:0));
   const axisL=axes?Math.max(12,(p.yTickShow?Math.ceil(p.tickSize*4.6)+yOut+8:0)+(p.yLabelShow?p.axisSize+12:0)):12;
   const axisB=axes?Math.max(12,(p.xTickShow?p.tickSize+xOut+8:0)+(p.xLabelShow?p.axisSize+10:0)):12;
   const mapSpace=p.showMapBar?p.barWidth+outward(p.barTickDirection,p.barTickLength)+Math.ceil(p.barSize*4.8)+14:0;
@@ -23,15 +81,27 @@ export function layout(bounds,w,h,aspect,view={zoom:1,x:0,y:0},p=null,glyphScale
   margin.r=(p.barSide==="right"?barSpace:12)+(axes&&p.yTickShow&&p.rightTicks?yOut:0)+p.marginRight;
   margin.t=Math.max(22,p.titleShow?p.titleSize+10:0,bar?Math.max(p.barLabelShow?p.barLabelSize+12:0,p.glyphLabelShow?p.glyphBarLabelSize+12:0):0)+(axes&&p.xTickShow&&p.topTicks?xOut:0)+p.marginTop;
   margin.b=axisB+p.marginBottom;
-  if(p.axisRange==="fixed")bounds=[p.xMin,p.xMax,p.yMin,p.yMax];
+  if(geo)bounds=resolveAxisBounds(geo,p);else if(p.axisRange==="fixed")bounds=[p.xMin,p.xMax,p.yMin,p.yMax];
  }
- const aw=w-margin.l-margin.r,ah=h-margin.t-margin.b;
+ let aw=w-margin.l-margin.r,ah=h-margin.t-margin.b;
+ if(p?.plotAspect>0){const oldW=aw,oldH=ah;aw=Math.min(aw,ah*p.plotAspect);ah=Math.min(ah,oldW/p.plotAspect);margin.l+=(oldW-aw)/2;margin.t+=(oldH-ah)/2;}
  if(aw<40||ah<40)throw Error("Plot area too small for presentation margins");
- const [xmin,xmax,ymin,ymax]=bounds,cx=(xmin+xmax)/2+view.x,cy=(ymin+ymax)/2+view.y;
- let sx=aw/(xmax-xmin),sy=ah/(ymax-ymin);if(aspect==="physical")sx=sy=Math.min(sx,sy);
- sx*=view.zoom;sy*=view.zoom;
+ const maps=[axisMap(p,"x"),axisMap(p,"y")],nonlinear=maps.some(a=>a.log);
+ const [xmin,xmax,ymin,ymax]=bounds.map((v,i)=>maps[i>>1].forward(v));
+ const cx=(nonlinear?xmin+(xmax-xmin)/2:(xmin+xmax)/2)+view.x,cy=(nonlinear?ymin+(ymax-ymin)/2:(ymin+ymax)/2)+view.y;
+ let sx=aw/(xmax-xmin),sy=ah/(ymax-ymin);if(aspect==="physical"&&!nonlinear)sx=sy=Math.min(sx,sy);
+ sx*=view.zoom*(view.zoomX??1);sy*=view.zoom*(view.zoomY??1);
+ if(![sx,sy,cx,cy].every(Number.isFinite)||!(sx>0&&sy>0))throw Error("Unrepresentable axis transform");
  const rect={x:margin.l,y:margin.t,w:aw,h:ah},mx=rect.x+aw/2,my=rect.y+ah/2;
- return {rect,presentation:p,margin,world:(x,y)=>[mx+(x-cx)*sx,my-(y-cy)*sy],inverse:(x,y)=>[cx+(x-mx)/sx,cy-(y-my)/sy]};
+ const axisInverse=(x,y)=>[cx+(x-mx)/sx,cy-(y-my)/sy],inverse=(x,y)=>axisInverse(x,y).map((v,i)=>maps[i].inverse(v));
+ const world=(x,y)=>[mx+(maps[0].forward(x)-cx)*sx,my-(maps[1].forward(y)-cy)*sy];
+ const domain=(x,y)=>Number.isFinite(x)&&Number.isFinite(y)&&(!maps[0].log||x>0)&&(!maps[1].log||y>0);
+ const [loX,hiY]=inverse(rect.x,rect.y),[hiX,loY]=inverse(rect.x+aw,rect.y+ah),visibleBounds=[loX,hiX,loY,hiY];
+ if(!domain(loX,loY)||!domain(hiX,hiY)||!(hiX>loX&&hiY>loY))throw Error("Visible range exceeds numerical coordinate limits");
+ return {rect,presentation:p,margin,world,inverse,axisInverse,domain,nonlinear,maps,visibleBounds,bounds,scales:[sx,sy],
+  screenDirection:(x,y,d)=>{const pos=[x,y],logs=d.map((v,i)=>v===0?-Infinity:Math.log(Math.abs(v))+Math.log(i?sy:sx)-(maps[i].log?Math.log(pos[i])+Math.log(maps[i].ln):0)),m=Math.max(...logs);
+   if(!Number.isFinite(m))return [0,0];const a=d.map((v,i)=>Math.sign(v)*(i?-1:1)*Math.exp(logs[i]-m)),n=Math.hypot(...a);return n?a.map(v=>v/n):[0,0];}
+ };
 }
 function resizeCanvas(c,w,h){if(c.width!==w)c.width=w;if(c.height!==h)c.height=h;}
 // Preserve device-pixel sampling; precompute separable coordinates only.
@@ -55,6 +125,8 @@ function raster(c,layer,geo,data,scale,ratio,glyphScale=null,showMap=true){
  ctx.clearRect(0,0,c.width,c.height);
  const img=ctx.createImageData(pw,ph),buf=img.data;
  if(showMap){fillRasterPixels(buf,layer,geo,data,scale,ratio,px,py,pw,ph);ctx.putImageData(img,px,py);}
+ // Paint underneath masked pixels, preserving their transparency semantics.
+ ctx.save();ctx.globalCompositeOperation="destination-over";ctx.fillStyle=layer.presentation?.plotBackground||"#ffffff";ctx.fillRect(px,py,pw,ph);ctx.fillStyle=layer.presentation?.figureBackground||"#ffffff";ctx.fillRect(0,0,c.width,c.height);ctx.restore();
  // Both colorbars use the same normalization as their respective layer.
  const bars=barLayout(rect,scale,glyphScale,layer.presentation,layer.margin);
  for(const bar of bars){const bx=Math.round(bar.x*ratio),by=Math.round(bar.y*ratio),bw=Math.round((bar.width??15)*ratio),bh=Math.round(bar.h*ratio);
@@ -69,32 +141,60 @@ function barLayout(r,scale,glyphScale,p=null,margin=null){
  if(entries.length&&available<20)throw Error("Plot area too small for colorbars");
  return entries.map((e,i)=>{
   const width=e.glyph?p.glyphBarWidth:p.barWidth,h=available*(e.glyph?p.glyphBarLength:p.barLength);
-  const rightOut=p.showAxes&&p.yTickShow&&p.rightTicks&&p.yTickDirection!=="in"?Math.max(p.yTickLength,p.yMinorStep>0?p.yMinorLength:0):0;
-  const x=p.barSide==="right"?r.x+r.w+14+rightOut:r.x-(p.showAxes?Math.max(12,(p.yTickShow?Math.ceil(p.tickSize*4.6)+(p.yTickDirection==="in"?0:Math.max(p.yTickLength,p.yMinorStep>0?p.yMinorLength:0))+8:0)+(p.yLabelShow?p.axisSize+12:0)):12)-width-12;
+  const rightOut=p.showAxes&&p.yTickShow&&p.rightTicks&&p.yTickDirection!=="in"?Math.max(p.yTickLength,hasMinor(p,"y")?p.yMinorLength:0):0;
+  const x=p.barSide==="right"?r.x+r.w+14+rightOut:r.x-(p.showAxes?Math.max(12,(p.yTickShow?Math.ceil(p.tickSize*4.6)+(p.yTickDirection==="in"?0:Math.max(p.yTickLength,hasMinor(p,"y")?p.yMinorLength:0))+8:0)+(p.yLabelShow?p.axisSize+12:0)):12)-width-12;
   return {...e,x,y:r.y+i*(available+gap)+(available-h)/2,h,width};
  });
 }
 
+// Physical clipping, followed by a bounded-error projection of each contour segment.
+export function projectSegment(L,a,b,tolerance=.5){
+ if(!L.nonlinear)return [L.world(...a),L.world(...b)];
+ let u=a.slice(),v=b.slice();
+ for(let i=0;i<2;i++)for(const lower of [true,false]){
+  const q=L.visibleBounds[2*i+(lower?0:1)],inside=p=>lower?p[i]>=q:p[i]<=q;
+  const iu=inside(u),iv=inside(v);if(!iu&&!iv)return [];
+  if(iu!==iv){const t=(q-u[i])/(v[i]-u[i]),z=u.map((x,k)=>(1-t)*x+t*v[k]);z[i]=q;if(iu)v=z;else u=z;}
+ }
+ if(!L.domain(...u)||!L.domain(...v))throw Error("Invalid clipped contour domain");
+ const p=L.world(...u),q=L.world(...v);
+ if(![...p,...q].every(Number.isFinite))throw Error("Nonfinite projected contour");
+ if(u[0]===v[0]||u[1]===v[1])return [p,q];
+ const out=[p];
+ function split(a,b,p,q,depth){
+  // For a unit parameter interval, M/8 bounds chord interpolation error.
+  const terms=L.maps.map((m,i)=>m.log?Math.log(L.scales[i])-Math.log(m.ln)+2*(Math.log(Math.abs(b[i]-a[i]))-Math.log(Math.min(a[i],b[i]))):-Infinity);
+  const bound=Math.hypot(...terms.map(t=>Math.exp(t)))/8;
+  if(bound<=tolerance){out.push(q);return;}
+  if(depth>=64||out.length>=16384)throw Error("Contour projection exceeds numerical subdivision budget");
+  const mid=a.map((x,i)=>x+(b[i]-x)/2);
+  if(mid.every((x,i)=>x===a[i])||mid.every((x,i)=>x===b[i]))throw Error("Contour projection resolution exhausted");
+  const pm=L.world(...mid);if(!pm.every(Number.isFinite))throw Error("Nonfinite projected contour");
+  split(a,mid,p,pm,depth+1);split(mid,b,pm,q,depth+1);
+ }
+ split(u,v,p,q,0);return out;
+}
 function drawLines(c,L,segments,spec,ratio,descriptor={}){
  const ctx=c.getContext("2d");ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,c.width,c.height);
  ctx.setTransform(ratio,0,0,ratio,0,0);ctx.save();const r=L.rect;ctx.beginPath();ctx.rect(r.x,r.y,r.w,r.h);ctx.clip();ctx.lineWidth=spec.contours.width;ctx.strokeStyle="rgba(20,20,20,.75)";ctx.beginPath();
  if(spec.contours.visible){
  ctx.strokeStyle=spec.contours.color||"#222222";
  ctx.setLineDash(spec.contours.dash==="dashed"?[6,4]:spec.contours.dash==="dotted"?[1,3]:[]);
- for(const s of segments){if(spec.contours.zero&&s.level===0)continue;ctx.moveTo(...L.world(...s.a));ctx.lineTo(...L.world(...s.b));}ctx.stroke();
- if(spec.contours.zero){ctx.setLineDash([]);ctx.lineWidth=spec.contours.width*2;ctx.beginPath();for(const s of segments)if(s.level===0){ctx.moveTo(...L.world(...s.a));ctx.lineTo(...L.world(...s.b));}ctx.stroke();}
+ const trace=s=>{const pts=projectSegment(L,s.a,s.b);if(pts.length){ctx.moveTo(...pts[0]);for(let i=1;i<pts.length;i++)ctx.lineTo(...pts[i]);}};
+ for(const s of segments){if(spec.contours.zero&&s.level===0)continue;trace(s);}ctx.stroke();
+ if(spec.contours.zero){ctx.setLineDash([]);ctx.lineWidth=spec.contours.width*2;ctx.beginPath();for(const s of segments)if(s.level===0)trace(s);ctx.stroke();}
  ctx.setLineDash([]);
  }
  drawGlyphsAndAtoms(ctx,L,spec,descriptor);ctx.restore();
 }
 export function drawGlyphsAndAtoms(ctx,L,spec,d){
  const glyphs=d.glyphs||[],style=spec.glyphs||{},scale=style.scale||1;
- const screenDirection=(u,v,dir)=>{const a=L.world(u,v),b=L.world(u+dir[0],v+dir[1]),x=b[0]-a[0],y=b[1]-a[1],n=Math.hypot(x,y);return n?[x/n,y/n]:[0,0];};
+ const screenDirection=(u,v,dir)=>L.screenDirection(u,v,dir);
  if(style.visible&&glyphs.length){
   const max=Math.max(1e-300,...glyphs.filter(g=>g.kind==="vector").map(g=>g.magnitude));
   ctx.lineWidth=style.width||1.4;ctx.lineCap="round";ctx.globalAlpha=style.opacity??.95;
   for(const g of glyphs){
-   const [x,y]=L.world(g.u,g.v);
+   if(!L.domain(g.u,g.v))continue;const [x,y]=L.world(g.u,g.v);if(!Number.isFinite(x)||!Number.isFinite(y))continue;
    let color=style.color||"#172033";
    if(style.colorMode==="magnitude"&&style.colorScale)color="rgba("+rgba(g.colorValue,style.colorScale).slice(0,3).join(",")+",1)";
    if(style.colorMode==="direction"&&g.kind==="vector"&&g.magnitude>0)color="rgb("+g.cartesian.map(v=>Math.round(127.5*(1+v/g.magnitude))).join(",")+")";
@@ -113,7 +213,7 @@ export function drawGlyphsAndAtoms(ctx,L,spec,d){
    }
   }ctx.globalAlpha=1;
  }
- if(spec.atoms?.visible){const selected=new Set(spec.linkedSelection||[]);ctx.font=(spec.atoms.font||11)+"px Arial, sans-serif";const rr=spec.atoms.size||4;for(const a of d.atoms||[]){const [x,y]=L.world(a.u,a.v);ctx.fillStyle=selected.has(a.id)&&a.image.every(v=>v===0)?"#ffe16b":"#fff";ctx.strokeStyle="#111";ctx.lineWidth=selected.has(a.id)&&a.image.every(v=>v===0)?2:1;ctx.beginPath();ctx.arc(x,y,rr,0,2*Math.PI);ctx.fill();ctx.stroke();ctx.fillStyle="#111";const mode=spec.atoms.label||"symbol",lab=mode==="none"?"":mode==="index"?String(a.index):mode==="both"?a.symbol+a.index:a.symbol;ctx.fillText(lab,x+rr+2,y-rr);}}
+ if(spec.atoms?.visible){const selected=new Set(spec.linkedSelection||[]);ctx.font=(spec.atoms.font||11)+"px Arial, sans-serif";const rr=spec.atoms.size||4;for(const a of d.atoms||[]){if(!L.domain(a.u,a.v))continue;const [x,y]=L.world(a.u,a.v);if(!Number.isFinite(x)||!Number.isFinite(y))continue;ctx.fillStyle=selected.has(a.id)&&a.image.every(v=>v===0)?"#ffe16b":"#fff";ctx.strokeStyle="#111";ctx.lineWidth=selected.has(a.id)&&a.image.every(v=>v===0)?2:1;ctx.beginPath();ctx.arc(x,y,rr,0,2*Math.PI);ctx.fill();ctx.stroke();ctx.fillStyle="#111";const mode=spec.atoms.label||"symbol",lab=mode==="none"?"":mode==="index"?String(a.index):mode==="both"?a.symbol+a.index:a.symbol;ctx.fillText(lab,x+rr+2,y-rr);}}
 }
 function axes(svg,L,d,scale,w,h,glyphScale=null){
  if(L.presentation)return detailedAxes(svg,L,d,scale,w,h,glyphScale,L.presentation);
@@ -142,7 +242,7 @@ function axes(svg,L,d,scale,w,h,glyphScale=null){
  export function mathLabel(value){
   const symbols={rho:"ρ",alpha:"α",beta:"β",gamma:"γ",delta:"δ",Delta:"Δ",epsilon:"ε",theta:"θ",lambda:"λ",mu:"μ",nu:"ν",pi:"π",sigma:"σ",tau:"τ",phi:"φ",psi:"ψ",omega:"ω",Omega:"Ω",nabla:"∇",partial:"∂",times:"×",cdot:"·",AA:"Å",angstrom:"Å"};
   const sup="⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺",sub="₀₁₂₃₄₅₆₇₈₉₋₊",base="0123456789-+";
-  return String(value).replace(/\$|\\\(|\\\)/g,"").replace(/\\([A-Za-z]+)/g,(m,k)=>symbols[k]??m).replace(/([\^_])(?:\{([0-9+-]+)\}|([0-9+-]))/g,(m,k,a,b)=>Array.from(a??b,c=>(k==="^"?sup:sub)[base.indexOf(c)]).join(""));
+  return String(value).replace(/\\(?:mathrm|text|mathbf|mathit)\{([^{}]*)\}/g,"$1").replace(/\$|\\\(|\\\)/g,"").replace(/\\([A-Za-z]+)/g,(m,k)=>symbols[k]??m).replace(/([\^_])(?:\{([0-9+-]+)\}|([0-9+-]))/g,(m,k,a,b)=>Array.from(a??b,c=>(k==="^"?sup:sub)[base.indexOf(c)]).join(""));
  }
  // Parse the same four math delimiters as PQViewer Line. Preserve plain text.
  export function parseRichText(value){
@@ -151,8 +251,8 @@ function axes(svg,L,d,scale,w,h,glyphScale=null){
   while(i<raw.length){
    let pos=-1,pair=null;
    for(const d of delims){const at=raw.indexOf(d[0],i);if(at>=0&&(pos<0||at<pos)){pos=at;pair=d;}}
-   if(pos<0){out.push({text:raw.slice(i)});break;}
-   if(pos>i)out.push({text:raw.slice(i,pos)});
+   if(pos<0){out.push({text:raw.slice(i).replace(/\\(?:AA|angstrom)(?![A-Za-z])/g,"Å")});break;}
+   if(pos>i)out.push({text:raw.slice(i,pos).replace(/\\(?:AA|angstrom)(?![A-Za-z])/g,"Å")});
    const end=raw.indexOf(pair[1],pos+pair[0].length);
    if(end<0){out.push({text:raw.slice(pos)});break;}
    out.push({tex:raw.slice(pos+pair[0].length,end)});i=end+pair[1].length;
@@ -169,7 +269,7 @@ function axes(svg,L,d,scale,w,h,glyphScale=null){
    if(part.tex!==undefined&&part.tex&&globalThis.MathJax?.tex2svg){
     try{
      let model=mathCache.get(part.tex);
-     if(!model){model=globalThis.MathJax.tex2svg(part.tex,{display:false}).querySelector("svg");if(!model||model.querySelector("[data-mjx-error]"))throw Error("Invalid TeX");if(mathCache.size>=512)mathCache.clear();mathCache.set(part.tex,model);}
+     if(!model){model=globalThis.MathJax.tex2svg(part.tex.replace(/\\(?:AA|angstrom)(?![A-Za-z])|[ÅÅ]/g,"\\mathring{\\mathrm{A}}"),{display:false}).querySelector("svg");if(!model||model.querySelector("[data-mjx-error]"))throw Error("Invalid TeX");if(mathCache.size>=512)mathCache.clear();mathCache.set(part.tex,model);}
      const image=model.cloneNode(true),[vx,vy,vw,vh]=image.getAttribute("viewBox").split(/\s+/).map(Number);
      const height=parseFloat(image.getAttribute("height"))*size*mathScale,f=height/vh,w=vw*f,a=-vy*f,d=(vy+vh)*f;
      if(![height,f,w,a,d].every(Number.isFinite)||f<=0)throw Error("Invalid math dimensions");
@@ -195,7 +295,7 @@ function axes(svg,L,d,scale,w,h,glyphScale=null){
  }
  function decorate(svg,L,spec,selected=-1){
   const r=L.rect,p=spec.presentation||{},fg=p.axisColor||"#222",ms=p.mathScale??.42,g=el("g",{fill:fg});svg.append(g);
-  const topOut=p.showAxes&&p.xTickShow&&p.topTicks&&p.xTickDirection!=="in"?Math.max(p.xTickLength,p.xMinorStep>0?p.xMinorLength:0):0;
+  const topOut=p.showAxes&&p.xTickShow&&p.topTicks&&p.xTickDirection!=="in"?Math.max(p.xTickLength,hasMinor(p,"x")?p.xMinorLength:0):0;
   if(spec.title&&p.titleShow!==false)mathText(g,r.x+r.w/2+(p.titleDX||0),r.y-8-topOut+(p.titleDY||0),spec.title,p.titleFont||"Times New Roman",p.titleSize||16,{"text-anchor":"middle"},ms,fg);
   if(spec.panelLabel&&p.panelLabelShow!==false)mathText(g,r.x+8+(p.panelLabelDX||0),r.y+(p.panelLabelSize||16)+2+(p.panelLabelDY||0),spec.panelLabel,p.panelLabelFont||"Times New Roman",p.panelLabelSize||16,{},ms,fg);
   const annotations=spec.annotations||[{text:spec.annotation,x:spec.annotationX,y:spec.annotationY,size:spec.annotationSize}];
@@ -218,7 +318,7 @@ function axes(svg,L,d,scale,w,h,glyphScale=null){
     }
    }
   }
-  for(const m of spec.marks||[]){const [x,y]=L.world(m.u,m.v);if(x<r.x||x>r.x+r.w||y<r.y||y>r.y+r.h)continue;g.append(el("path",{d:"M"+(x-5)+" "+y+" h10 M"+x+" "+(y-5)+" v10",stroke:fg,fill:"none"}));mathText(g,x+7,y-5,m.label,"Arial",11,{},ms,fg);}
+  for(const m of spec.marks||[]){if(!L.domain(m.u,m.v))continue;const [x,y]=L.world(m.u,m.v);if(!Number.isFinite(x)||!Number.isFinite(y))continue;if(x<r.x||x>r.x+r.w||y<r.y||y>r.y+r.h)continue;g.append(el("path",{d:"M"+(x-5)+" "+y+" h10 M"+x+" "+(y-5)+" v10",stroke:fg,fill:"none"}));mathText(g,x+7,y-5,m.label,"Arial",11,{},ms,fg);}
  }
  export function numberLabel(v,mode,digits){
   if(!Number.isFinite(v))return "";
@@ -242,6 +342,35 @@ function axes(svg,L,d,scale,w,h,glyphScale=null){
   if(!(step>0))return [];
   return ticks(lo,hi,5,step).filter(v=>!major.some(m=>Math.abs(v-m)<=Math.max(step*1e-8,Math.abs(v)*1e-14)));
  }
+ export function axisTicks(lo,hi,p,k){
+  if(!isLog(p,k)){
+   const major=ticks(lo,hi,p[k+"Ticks"],p[k+"Step"]);return {major,minor:minorTicks(lo,hi,p[k+"MinorStep"],major)};
+  }
+  const m=axisMap(p,k),a=m.forward(lo),b=m.forward(hi),raw=(b-a)/Math.max(1,p[k+"Ticks"]-1);
+  let step=p[k+"LogMajorStep"];
+  if(step===0){
+   if(raw>=.5)step=Math.max(1,Math.ceil(raw));else{const d=10**Math.floor(Math.log10(raw));step=([1,2,2.5,5,10].find(v=>v>=raw/d)||10)*d;}
+  }
+  if(!(step>0&&Number.isFinite(step)))throw Error("Unrepresentable log tick interval");
+  const eps=1e-10,first=Math.ceil(a/step-eps),last=Math.floor(b/step+eps),n=last-first+1;
+  if(!Number.isSafeInteger(first)||!Number.isSafeInteger(last)||n>250)throw Error("Log major interval exceeds 250 visible ticks");
+  const exps=Array.from({length:Math.max(0,n)},(_,i)=>(first+i)*step);
+  const inside=z=>z>=a-Math.abs(step)*eps&&z<=b+Math.abs(step)*eps;
+  const convert=zs=>{const values=zs.filter(inside).map(z=>Math.max(lo,Math.min(hi,m.inverse(z))));if(values.some(v=>!Number.isFinite(v)||v<=0)||new Set(values).size!==values.length)throw Error("Unrepresentable log ticks");return values;};
+  const mode=p[k+"LogMinorMode"],minor=[];
+  if(mode!=="off"){
+   const from=Math.floor(a/step),to=Math.floor(b/step),integer=mode==="auto"&&step===1&&Number.isInteger(m.base)&&m.base<=16;
+   const fractions=integer?Array.from({length:m.base-2},(_,i)=>Math.log(i+2)/m.ln):Array.from({length:p[k+"LogMinorDiv"]-1},(_,i)=>(i+1)/p[k+"LogMinorDiv"]);
+   if(to-from>251)throw Error("Log minor interval too dense");
+   for(let i=from;i<=to;i++)for(const v of fractions){const z=(i+v)*step;if(inside(z)){minor.push(z);if(minor.length>250)throw Error("Log minor interval exceeds 250 visible ticks");}}
+  }
+  const major=convert(exps),mValues=convert(minor).filter(v=>!major.includes(v));return {major,minor:mValues};
+ }
+ function axisTickLabels(values,p,k){
+  const format=p[k+"TickFormat"],digits=p[k+"TickDigits"],labels=values.map(v=>numberLabel(v,format,digits));
+  if(isLog(p,k)&&format==="auto"&&(new Set(labels).size!==labels.length||labels.includes("0")))return values.map(v=>numberLabel(v,"scientific",Math.max(6,digits)));
+  return labels;
+ }
  function detailedAxes(svg,L,d,scale,w,h,glyphScale,p){
   svg.replaceChildren();svg.setAttribute("xmlns",NS);svg.setAttribute("width",w);svg.setAttribute("height",h);svg.setAttribute("viewBox","0 0 "+w+" "+h);
   const r=L.rect,fg=p.axisColor,group=el("g",{fill:fg});svg.append(group);
@@ -252,18 +381,31 @@ function axes(svg,L,d,scale,w,h,glyphScale=null){
    const inside=dir==="out"?0:len,outside=dir==="in"?0:len;
    add("path",{d:"M"+(x-nx*outside)+" "+(y-ny*outside)+" L"+(x+nx*inside)+" "+(y+ny*inside),stroke:fg,fill:"none"});
   };
+  if(p.showAxes||p.xGridShow||p.yGridShow||p.xZeroShow||p.yZeroShow){
+   const [gx0,gy1]=L.inverse(r.x,r.y),[gx1,gy0]=L.inverse(r.x+r.w,r.y+r.h);
+   for(const k of ["x","y"]){
+    const isX=k==="x",lo=isX?gx0:gy0,hi=isX?gx1:gy1;
+    const draw=(v,style)=>{if(v<lo||v>hi)return;const q=L.world(isX?v:gx0,isX?gy0:v),d=isX?"M"+q[0]+" "+r.y+" V"+(r.y+r.h):"M"+r.x+" "+q[1]+" H"+(r.x+r.w);
+     const dash=p[k+style+"Style"],a=p[k+style+"Dash"],b=p[k+style+"Gap"],c=p[k+style+"Dot"];
+     const pattern=dash==="dashed"?[a,b]:dash==="dotted"?[c,b]:dash==="dashdot"?[a,b,c,b]:[];
+     add("path",{d,stroke:p[k+style+"Color"],"stroke-width":p[k+style+"Width"],fill:"none",...(pattern.length?{"stroke-dasharray":pattern.join(" ")}:{})});
+    };
+    if(p[k+"GridShow"])for(const v of axisTicks(lo,hi,p,k).major)draw(v,"Grid");
+    if(p[k+"ZeroShow"]&&!isLog(p,k))draw(0,"Zero");
+   }
+  }
   if(p.showAxes){
    add("rect",{x:r.x,y:r.y,width:r.w,height:r.h,fill:"none",stroke:fg});
    const [loX,hiY]=L.inverse(r.x,r.y),[hiX,loY]=L.inverse(r.x+r.w,r.y+r.h);
-   const xMajor=p.xTickShow?ticks(loX,hiX,p.xTicks,p.xStep):[],yMajor=p.yTickShow?ticks(loY,hiY,p.yTicks,p.yStep):[];
-   const xOut=p.xTickShow?outward(p.xTickDirection,Math.max(p.xTickLength,p.xMinorStep>0?p.xMinorLength:0)):0,yOut=p.yTickShow?outward(p.yTickDirection,Math.max(p.yTickLength,p.yMinorStep>0?p.yMinorLength:0)):0;
+   const xT=p.xTickShow?axisTicks(loX,hiX,p,"x"):{major:[],minor:[]},yT=p.yTickShow?axisTicks(loY,hiY,p,"y"):{major:[],minor:[]},xMajor=xT.major,yMajor=yT.major,xLabels=axisTickLabels(xMajor,p,"x"),yLabels=axisTickLabels(yMajor,p,"y");
+   const xOut=p.xTickShow?outward(p.xTickDirection,Math.max(p.xTickLength,hasMinor(p,"x")?p.xMinorLength:0)):0,yOut=p.yTickShow?outward(p.yTickDirection,Math.max(p.yTickLength,hasMinor(p,"y")?p.yMinorLength:0)):0;
    const xt=(v,len)=>{const x=L.world(v,loY)[0];tick(x,r.y+r.h,0,-1,p.xTickDirection,len);if(p.topTicks)tick(x,r.y,0,1,p.xTickDirection,len);};
    const yt=(v,len)=>{const y=L.world(loX,v)[1];tick(r.x,y,1,0,p.yTickDirection,len);if(p.rightTicks)tick(r.x+r.w,y,-1,0,p.yTickDirection,len);};
-   if(p.xTickShow)for(const v of minorTicks(loX,hiX,p.xMinorStep,xMajor))xt(v,p.xMinorLength);
-   if(p.yTickShow)for(const v of minorTicks(loY,hiY,p.yMinorStep,yMajor))yt(v,p.yMinorLength);
+   if(p.xTickShow)for(const v of xT.minor)xt(v,p.xMinorLength);
+   if(p.yTickShow)for(const v of yT.minor)yt(v,p.yMinorLength);
    let yw=0;
-   for(const v of xMajor){xt(v,p.xTickLength);const x=L.world(v,loY)[0];text(x,r.y+r.h+xOut+p.tickSize+4,numberLabel(v,p.xTickFormat,p.xTickDigits),p.tickFont,p.tickSize,{"text-anchor":"middle"});}
-   for(const v of yMajor){yt(v,p.yTickLength);const y=L.world(loX,v)[1],label=numberLabel(v,p.yTickFormat,p.yTickDigits);yw=Math.max(yw,richParts(label,p.tickFont,p.tickSize,p.mathScale,fg).w);text(r.x-yOut-5,y+p.tickSize*.35,label,p.tickFont,p.tickSize,{"text-anchor":"end"});}
+   for(const [i,v] of xMajor.entries()){xt(v,p.xTickLength);const x=L.world(v,loY)[0];text(x,r.y+r.h+xOut+p.tickSize+4,xLabels[i],p.tickFont,p.tickSize,{"text-anchor":"middle"});}
+   for(const [i,v] of yMajor.entries()){yt(v,p.yTickLength);const y=L.world(loX,v)[1],label=yLabels[i];yw=Math.max(yw,richParts(label,p.tickFont,p.tickSize,p.mathScale,fg).w);text(r.x-yOut-5,y+p.tickSize*.35,label,p.tickFont,p.tickSize,{"text-anchor":"end"});}
    if(p.xLabelShow)text(r.x+r.w/2+p.xLabelDX,r.y+r.h+(p.xTickShow?xOut+p.tickSize+8:0)+p.axisSize+p.xLabelDY,p.xLabel||"x"+(d.coordinates.unit==="unknown"?"":" ("+d.coordinates.unit+")"),p.axisFont,p.axisSize,{"text-anchor":"middle"});
    if(p.yLabelShow){const x=r.x-(p.yTickShow?yOut+yw+10:0)-p.axisSize*.4+p.yLabelDX,y=r.y+r.h/2+p.yLabelDY;text(x,y,p.yLabel||"y"+(d.coordinates.unit==="unknown"?"":" ("+d.coordinates.unit+")"),p.axisFont,p.axisSize,{"text-anchor":"middle",transform:"rotate(-90 "+x+" "+y+")"});}
   }
@@ -279,10 +421,10 @@ function axes(svg,L,d,scale,w,h,glyphScale=null){
 
 // Reuse the renderer's exact geometry, tick and bar checks before a command commits.
 export function validatePlotLayout(descriptor,spec,w,h){
- const L=layout(gridGeometry(descriptor).bounds,w,h,spec.aspect,spec.view,spec.presentation,spec.glyphs?.colorScale),r=L.rect,p=spec.presentation;
+ const L=layout(axisGeometry(descriptor).bounds,w,h,spec.aspect,spec.view,spec.presentation,spec.glyphs?.colorScale,axisGeometry(descriptor)),r=L.rect,p=spec.presentation;
  const bars=barLayout(r,spec.colorScale,spec.glyphs?.colorScale,p,L.margin);
  if(bars.some(b=>!Number.isFinite(b.h)||b.h<1))throw Error("Plot area too small for colorbars");
- if(p?.showAxes){const [loX,hiY]=L.inverse(r.x,r.y),[hiX,loY]=L.inverse(r.x+r.w,r.y+r.h);if(![loX,hiX,loY,hiY].every(Number.isFinite))throw Error("Nonfinite visible axis range");if(p.xTickShow){const t=ticks(loX,hiX,p.xTicks,p.xStep);minorTicks(loX,hiX,p.xMinorStep,t);}if(p.yTickShow){const t=ticks(loY,hiY,p.yTicks,p.yStep);minorTicks(loY,hiY,p.yMinorStep,t);}}
+ if(p){const [loX,hiX,loY,hiY]=L.visibleBounds;if(p.showAxes&&p.xTickShow||p.xGridShow)axisTicks(loX,hiX,p,"x");if(p.showAxes&&p.yTickShow||p.yGridShow)axisTicks(loY,hiY,p,"y");}
  return L;
 }
 function svgOverlay(svg,L,segments,spec,d){
@@ -292,7 +434,7 @@ function svgOverlay(svg,L,segments,spec,d){
  if(spec.contours.visible){
   for(const zero of [false,true]){
    if(zero&&!spec.contours.zero)continue;
-   const path=segments.filter(s=>(spec.contours.zero&&s.level===0)===zero).map(s=>"M"+L.world(...s.a).join(" ")+" L"+L.world(...s.b).join(" ")).join(" ");
+   const path=segments.filter(s=>(spec.contours.zero&&s.level===0)===zero).map(s=>{const pts=projectSegment(L,s.a,s.b);return pts.length?"M"+pts.map(p=>p.join(" ")).join(" L"):"";}).join(" ");
    if(path)group.append(el("path",{d:path,fill:"none",stroke:spec.contours.color||"#222","stroke-width":spec.contours.width*(zero?2:1),...(zero?{}:spec.contours.dash==="dashed"?{"stroke-dasharray":"6 4"}:spec.contours.dash==="dotted"?{"stroke-dasharray":"1 3"}:{})}));
   }
  }
@@ -313,7 +455,7 @@ export class SpatialPlot2DBackend {
   this.observer=new ResizeObserver(()=>this.schedule());this.observer.observe(target);
   this.onResize=()=>this.schedule();window.addEventListener("resize",this.onResize);
  }
- setSpec(spec,data,revision){if(!this.data||spec.fieldId!==this.spec?.fieldId||spec.fieldRevision!==this.spec?.fieldRevision){this.data=data;this.geo=gridGeometry(data.descriptor);this.cancelContour();this.segmentKey=null;this.rasterKey=null;}
+ setSpec(spec,data,revision){if(!this.data||spec.fieldId!==this.spec?.fieldId||spec.fieldRevision!==this.spec?.fieldRevision){this.data=data;this.geo=axisGeometry(data.descriptor);this.cancelContour();this.segmentKey=null;this.rasterKey=null;}
   this.spec=structuredClone(spec);this.spec.linkedSelection=this.linkedSelection||[];this.revision=revision;this.schedule();}
  setSelectedAnnotation(index){if(this.selectedAnnotation!==index){this.selectedAnnotation=index;this.axisKey=null;this.schedule();}}
  setLinkedSelection(ids){this.linkedSelection=ids.slice();if(this.spec)this.spec.linkedSelection=this.linkedSelection;this.schedule();}
@@ -325,8 +467,8 @@ export class SpatialPlot2DBackend {
   if(w<220||h<180){this.completedRevision=null;return false;}
   const started=performance.now();let rasterMs=0,overlayMs=0,axesMs=0;
   const ratio=Math.min(window.devicePixelRatio||1,2,Math.sqrt(MAX_PIXELS/(w*h)));
-  const W=Math.max(1,Math.floor(w*ratio)),H=Math.max(1,Math.floor(h*ratio)),L=layout(this.geo.bounds,w,h,this.spec.aspect,this.spec.view,this.spec.presentation,this.spec.glyphs?.colorScale);
-  const sizeKey=JSON.stringify([w,h,W,H,this.spec.aspect,this.spec.view,L.rect,this.spec.presentation?.axisRange==="fixed"?[this.spec.presentation.xMin,this.spec.presentation.xMax,this.spec.presentation.yMin,this.spec.presentation.yMax]:null]),resized=this.raster.width!==W||this.raster.height!==H;
+  const W=Math.max(1,Math.floor(w*ratio)),H=Math.max(1,Math.floor(h*ratio)),L=layout(this.geo.bounds,w,h,this.spec.aspect,this.spec.view,this.spec.presentation,this.spec.glyphs?.colorScale,this.geo);
+  const sizeKey=JSON.stringify([w,h,W,H,this.spec.aspect,this.spec.view,L.rect,L.maps.map(a=>[a.log,a.base]),L.bounds,this.spec.presentation?.axisRange==="fixed"?[this.spec.presentation.xMin,this.spec.presentation.xMax,this.spec.presentation.yMin,this.spec.presentation.yMax]:null]),resized=this.raster.width!==W||this.raster.height!==H;
   if(resized){resizeCanvas(this.raster,W,H);resizeCanvas(this.lines,W,H);}
   const scale=this.spec.colorScale,levels=contourLevels(scale,this.spec.contours.count,this.spec.contours.manual);
   if(this.spec.contours.zero&&scale.resolvedMin!==null&&scale.resolvedMin<=0&&scale.resolvedMax>=0&&!levels.includes(0))levels.push(0);
@@ -348,7 +490,7 @@ export class SpatialPlot2DBackend {
    }
   }else if(this.pendingContour)this.cancelContour();
   const contourReady=!this.spec.contours.visible||this.segmentKey===segmentKey;
-  const rkey=JSON.stringify([sizeKey,this.spec.fieldId,this.spec.fieldRevision,scale,this.spec.showMap,this.spec.glyphs?.colorScale,barLayout(L.rect,scale,this.spec.glyphs?.colorScale,L.presentation,L.margin).map(b=>[b.x,b.y,b.h,b.width])]);
+  const rkey=JSON.stringify([sizeKey,this.spec.fieldId,this.spec.fieldRevision,scale,this.spec.showMap,this.spec.glyphs?.colorScale,L.presentation?.figureBackground,L.presentation?.plotBackground,barLayout(L.rect,scale,this.spec.glyphs?.colorScale,L.presentation,L.margin).map(b=>[b.x,b.y,b.h,b.width])]);
   if(resized||rkey!==this.rasterKey){const t=performance.now();raster(this.raster,L,this.geo,this.data.arrays,scale,ratio,this.spec.glyphs?.colorScale,this.spec.showMap!==false);this.rasterKey=rkey;this.counts.raster++;rasterMs=performance.now()-t;}
   const okey=JSON.stringify([sizeKey,segmentKey,this.spec.contours,contourReady,this.spec.atoms,this.spec.glyphs,this.spec.linkedSelection]);
   if(resized||okey!==this.overlayKey){const t=performance.now();drawLines(this.lines,L,contourReady?(this.segments||[]):[],this.spec,ratio,this.data.descriptor);this.overlayKey=okey;this.counts.overlay++;overlayMs=performance.now()-t;}
@@ -362,7 +504,7 @@ export class SpatialPlot2DBackend {
   const revision=options.revision??this.revision;this.flush(revision);
   const w=options.width??this.target.clientWidth,h=options.height??this.target.clientHeight;
   if(!Number.isInteger(w)||!Number.isInteger(h)||w<220||h<180||w*h>MAX_EXPORT_PIXELS)throw Error("Invalid export dimensions");
-  const spec=structuredClone(this.spec),data=this.data,g=this.geo,L=layout(g.bounds,w,h,spec.aspect,spec.view,spec.presentation,spec.glyphs?.colorScale),layer=makeCanvas(),svg=el("svg");
+  const spec=structuredClone(this.spec),data=this.data,g=this.geo,L=layout(g.bounds,w,h,spec.aspect,spec.view,spec.presentation,spec.glyphs?.colorScale,g),layer=makeCanvas(),svg=el("svg");
   resizeCanvas(layer,w,h);raster(layer,L,g,data.arrays,spec.colorScale,1,spec.glyphs?.colorScale,spec.showMap!==false);
   axes(svg,L,data.descriptor,spec.colorScale,w,h,spec.glyphs?.colorScale);decorate(svg,L,spec,-2);svgOverlay(svg,L,this.segments||[],spec,data.descriptor);
   return {raster:layer,svg,width:w,height:h};
@@ -371,7 +513,7 @@ export class SpatialPlot2DBackend {
   if(format!=="png")throw Error("Only PNG is implemented");if(this.data?.descriptor.source?.quality==="preview")throw Error("Wait for full slice before export");const revision=options.revision??this.revision;this.flush(revision);
   const w=options.width??this.target.clientWidth,h=options.height??this.target.clientHeight;
   if(!Number.isInteger(w)||!Number.isInteger(h)||w<220||h<180||w*h>MAX_EXPORT_PIXELS)throw Error("Export dimensions outside 8,000,000 pixel budget");
-  const spec=structuredClone(this.spec),data=this.data,g=this.geo,L=layout(g.bounds,w,h,spec.aspect,spec.view,spec.presentation,spec.glyphs?.colorScale),out=makeCanvas(),layer=makeCanvas(),overlay=makeCanvas(),svg=el("svg");
+  const spec=structuredClone(this.spec),data=this.data,g=this.geo,L=layout(g.bounds,w,h,spec.aspect,spec.view,spec.presentation,spec.glyphs?.colorScale,g),out=makeCanvas(),layer=makeCanvas(),overlay=makeCanvas(),svg=el("svg");
   for(const c of [out,layer,overlay])resizeCanvas(c,w,h);
   raster(layer,L,g,data.arrays,spec.colorScale,1,spec.glyphs?.colorScale,spec.showMap!==false);drawLines(overlay,L,this.segments||[],spec,1,data.descriptor);axes(svg,L,data.descriptor,spec.colorScale,w,h,spec.glyphs?.colorScale);decorate(svg,L,spec,-2);
   const ctx=out.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,w,h);ctx.drawImage(layer,0,0);ctx.drawImage(overlay,0,0);

@@ -152,3 +152,19 @@ body.popout #main .plotBox{display:none}
 .plotBox svg .annotation-hit{pointer-events:all;cursor:move}
 .plotBox svg .annotation-handle{pointer-events:all;cursor:grab}
 .plotBox svg [data-annotation-action="resize"]{cursor:nwse-resize}
+
+/* Explicit figure size and transient interaction overlays. */
+#plotGrid{position:relative;max-width:100%;box-sizing:border-box;--pqv-accent:#1976d2}
+#plotGrid.figureExplicit{flex:none;width:min(100%,var(--figure-width))}
+.plotCell.active{outline-color:var(--pqv-accent)}
+.figure-resize-handle{position:absolute;z-index:10;right:0;bottom:0;width:18px;height:18px;cursor:nwse-resize;touch-action:none;background:linear-gradient(135deg,transparent 50%,var(--pqv-accent) 51%,var(--pqv-accent) 58%,transparent 59%,transparent 68%,var(--pqv-accent) 69%);}
+.plot-crosshair,.zoom-rectangle{position:absolute;pointer-events:none;z-index:5;display:none;box-sizing:border-box}
+.plot-crosshair{border-left:1px dashed var(--pqv-accent);border-top:1px dashed var(--pqv-accent);width:0;height:0}
+.zoom-rectangle{border:1px dashed var(--pqv-accent);background:rgba(25,118,210,.12)}
+body[data-theme=dark]{color:#eee;background:#222}
+body[data-theme=dark] .panel,body[data-theme=dark] .grp,body[data-theme=dark] .subgrp,body[data-theme=dark] .panelSearchWrap,body[data-theme=dark] button,body[data-theme=dark] input,body[data-theme=dark] select,body[data-theme=dark] textarea,body[data-theme=dark] .status,body[data-theme=dark] .sumList,body[data-theme=dark] #drop{background:#303030;color:#eee;border-color:#666}
+body[data-theme=dark] .small,body[data-theme=dark] .subTitle{color:#ccc}
+
+#guideDialog{max-width:min(480px,90vw);border:1px solid #aaa;border-radius:8px;background:#fff;color:#222;font-family:var(--uiFont);font-size:var(--uiFontSize);padding:16px}
+#guideDialog::backdrop{background:#0005}body[data-theme=dark] #guideDialog{background:#303030;color:#eee}
+#pqvSettingsDetail button[aria-pressed=true],.pqcaPanelIconBtn.active{background:var(--pqv-accent,#1976d2)}

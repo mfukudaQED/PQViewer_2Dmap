@@ -20,9 +20,11 @@ Dataのformatを指定する。XYZは座標と値、vectorは座標とvx,vy、te
 
 Revision 03ではX/Yラベル・目盛りの個別表示、主/補助目盛りの間隔・長さ・向き・上右辺、混在TeX、Math Scale、主/Glyphカラーバーの独立した形状・数値書式・フォント、Title/Panel label設定、Text Boxのドラッグ移動・回転・拡縮を追加。新規図は内向きticksが初期値。旧Configの従来設定を補完し、選択枠・操作ハンドルは出力に含めない。
 
+Revision 04–05はFigure・配置・縦横gap、Grid/座標ゼロ線、背景/テーマ/UIフォント、軸別/矩形Zoom、Crosshair、Help/Guide、複数データセット、限定Command、数式Field生成・変換、Style保存、Playback・連番PNGを追加。TeXの\\AA表示を修正。Revision 06でX/Y独立対数軸（底>1）、正座標範囲、逆写像補間、等高線の適応投影、GlyphのJacobian方向変換を追加。色のlog正規化とは独立。物理値とmaskを保持し、対数軸ではFree aspectを使用、Linear復帰時にEqual設定を復元する。元数値はConfigに含めず、変換は独立スカラーFieldとしてmaskを保持し、出力量名・単位を指定する。
+
 PDFはmap/colorbarをラスター、等高線・glyph・軸・文字・MathJax数式をベクトルとして保持する。ページ幅mm、画素寸法を指定できる。通常文字はPDF標準フォント、任意Unicode文字/埋込フォントは未保証。SVGファイル出力なし。
 
-M2 Revision 03 独立公開試験候補（公開更新は別途）。PC Chromium・タッチエミュレーション・別窓確認済み。実機iOS/Safari・上限負荷は未検証。3DXR直接転送、Cube/FieldCube直接読込、双方向同期は後続。
+M2 Revision 06 開発試験候補（公開更新は別途）。PC Chromium・タッチエミュレーション・別窓確認済み。実機iOS/Safari・上限負荷は未検証。3DXR直接転送、Cube/FieldCube直接読込、双方向同期は後続。
 
 GitHub Pagesは公開用mainをpush後、Settings → Pages → Deploy from a branch → main → /(root) を選択する。
 

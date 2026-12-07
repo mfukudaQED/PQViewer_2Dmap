@@ -59,11 +59,13 @@ Set the active plot, palette, color range, contours, axes, colorbar, glyphs and 
 
 Revision 03 adds independent X/Y label and tick controls, major/minor tick spacing, inward/outward/both directions, top/right ticks, mixed TeX and text, Math Scale, independent map/glyph colorbar formatting and geometry, title/panel label controls, and draggable text boxes with rotation and scaling. Text-box handles are excluded from PNG/PDF. New figures use inward ticks; old configs retain their legacy defaults where possible.
 
+Revision 04–05 adds explicit figure and panel geometry, coordinate grids/zero lines, themes, axis-specific and rectangle zoom, crosshair, shortcuts/Guide, multiple in-session datasets, a restricted mathematical expression parser for scalar field generation and transformations, a limited command box, style presets, and dataset playback with numbered PNG downloads. Revision 06 adds independent logarithmic X/Y coordinates (base > 1), positive-domain bounds, inverse sampling on the original grid, adaptive contour projection and Jacobian-projected glyph directions. This is independent of logarithmic color normalization. Physical values and masks are unchanged. Log axes use Free aspect; the original Equal preference is restored in linear mode. The `\\AA` label is supported in TeX. Config files do not embed data; transformed fields keep masks and require explicit output quantity/unit.
+
 **PDF** embeds raster map/colorbars, vector contours, glyph geometry, axes and text; MathJax labels are vector outlines. Physical page width and raster dimensions are configurable. Ordinary PDF text uses standard PDF fonts; arbitrary Unicode labels and font embedding are not yet guaranteed. SVG file export is intentionally not provided.
 
 ## Current status
 
-M2 Revision 03 preview candidate: independent viewer, up to eight plots, vector/tensor overlays, multi-panel PNG and hybrid PDF. Desktop Chromium, touch emulation and Control window tested. Physical iOS/Safari and maximum-size stress tests remain unverified. PQViewer_3DXR transfer, direct Cube/FieldCube slicing, and live synchronization are later milestones.
+M2 Revision 06 development preview: independent viewer, up to eight plots, vector/tensor overlays, multi-panel PNG and hybrid PDF. Desktop Chromium, touch emulation and Control window tested. Physical iOS/Safari and maximum-size stress tests remain unverified. PQViewer_3DXR transfer, direct Cube/FieldCube slicing, and live synchronization are later milestones.
 
 ## License
 
