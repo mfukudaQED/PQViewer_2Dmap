@@ -8,7 +8,7 @@ A local-data, browser-based scientific plotting application in the PQViewer fami
 
 ![M2 preview: independent scalar, vector and tensor panels](docs/images/m2-preview.png)
 
-*Example generated from synthetic scientific grids.*
+*Earlier M2 preview generated from synthetic scientific grids.*
 
 ## Features
 
@@ -61,11 +61,13 @@ Revision 03 adds independent X/Y label and tick controls, major/minor tick spaci
 
 Revision 04–05 adds explicit figure and panel geometry, coordinate grids/zero lines, themes, axis-specific and rectangle zoom, crosshair, shortcuts/Guide, multiple in-session datasets, a restricted mathematical expression parser for scalar field generation and transformations, a limited command box, style presets, and dataset playback with numbered PNG downloads. Revision 06 adds independent logarithmic X/Y coordinates (base > 1), positive-domain bounds, inverse sampling on the original grid, adaptive contour projection and Jacobian-projected glyph directions. This is independent of logarithmic color normalization. Physical values and masks are unchanged. Log axes use Free aspect; the original Equal preference is restored in linear mode. The `\\AA` label is supported in TeX. Config files do not embed data; transformed fields keep masks and require explicit output quantity/unit.
 
+Revision 07 makes the map colorbar label vertical (like the Y label), adds horizontal and vertical offset sliders (±40 px relative to the automatic layout) and independent Glyph Colorbar side selection. Both colorbars default to the X-label font size, with inward map ticks. Explicit older Config settings are retained; older shared side settings are inherited by the glyph bar. Demo panels use complete square synthetic grids. Standalone Å/Å and TeX angstrom units use the adjacent text font without an extra gap after the opening parenthesis; embedded math expressions retain MathJax. Narrow panels may need more figure width when both colorbars or large fonts are enabled.
+
 **PDF** embeds raster map/colorbars, vector contours, glyph geometry, axes and text; MathJax labels are vector outlines. Physical page width and raster dimensions are configurable. Ordinary PDF text uses standard PDF fonts; arbitrary Unicode labels and font embedding are not yet guaranteed. SVG file export is intentionally not provided.
 
 ## Current status
 
-M2 Revision 06 development preview: independent viewer, up to eight plots, vector/tensor overlays, multi-panel PNG and hybrid PDF. Desktop Chromium, touch emulation and Control window tested. Physical iOS/Safari and maximum-size stress tests remain unverified. PQViewer_3DXR transfer, direct Cube/FieldCube slicing, and live synchronization are later milestones.
+M2 Revision 07 development preview: independent viewer, up to eight plots, vector/tensor overlays, multi-panel PNG and hybrid PDF. Desktop Chromium, touch emulation and Control window tested. Physical iOS/Safari and maximum-size stress tests remain unverified. PQViewer_3DXR transfer, direct Cube/FieldCube slicing, and live synchronization are later milestones.
 
 ## License
 

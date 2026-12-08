@@ -24,6 +24,9 @@ for(const k of ["x","y"]){
  Object.assign(presentationDefaults,{[k+"Scale"]:"linear",[k+"LogBase"]:10,[k+"LogMajorStep"]:0,[k+"LogMinorMode"]:"auto",[k+"LogMinorDiv"]:5});
  Object.assign(presentationProps,{[k+"Scale"]:choice("linear","log"),[k+"LogBase"]:number,[k+"LogMajorStep"]:number,[k+"LogMinorMode"]:choice("off","auto","subdivisions"),[k+"LogMinorDiv"]:bounded(2,50,true)});
 }
+// Independent bar positioning; explicit legacy values are retained by Config.
+Object.assign(presentationDefaults,{barTickDirection:"in",glyphBarSide:"right",barDX:0,barDY:0,barLabelDX:0,barLabelDY:0});
+Object.assign(presentationProps,{glyphBarSide:choice("right","left"),barDX:bounded(-40,40,true),barDY:bounded(-40,40,true),barLabelDX:bounded(-40,40,true),barLabelDY:bounded(-40,40,true)});
 const originalKeys=Object.keys(props);
 Object.assign(props,presentationProps);Object.assign(defaults,presentationDefaults);
 function presentation(p){
@@ -37,7 +40,7 @@ function presentation(p){
  return Object.keys(q).some(k=>q[k]!==presentationDefaults[k])?q:null;
 }
 
-export function defaultPlotSettings(){return {...defaults,rangeMode:"auto",colormapId:"blueWhiteRed",axisFont:"Times New Roman",tickFont:"Times New Roman",barFont:"Times New Roman",axisSize:24,tickSize:18,barSize:18,glyphBarSize:18,titleSize:28,panelLabelSize:22,showMap:true,reverse:false,bands:0,normalization:"linear",contourColor:"#222222",contourDash:"solid",zeroContour:false,title:"",panelLabel:"",annotation:"",annotationX:.1,annotationY:.15,annotationSize:16,annotationShow:true,annotationFont:"Times New Roman",annotationColor:"#172033",annotationRotation:0,annotationScaleX:1,annotationScaleY:1,annotationFrame:false,exportWidth:1000,exportHeight:800,pdfWidthMM:150};}
+export function defaultPlotSettings(){return {...defaults,rangeMode:"auto",colormapId:"blueWhiteRed",axisFont:"Times New Roman",tickFont:"Times New Roman",barFont:"Times New Roman",axisSize:24,tickSize:18,barSize:24,glyphBarSize:24,barLabelSize:24,glyphBarLabelSize:24,titleSize:28,panelLabelSize:22,showMap:true,reverse:false,bands:0,normalization:"linear",contourColor:"#222222",contourDash:"solid",zeroContour:false,title:"",panelLabel:"",annotation:"",annotationX:.1,annotationY:.15,annotationSize:16,annotationShow:true,annotationFont:"Times New Roman",annotationColor:"#172033",annotationRotation:0,annotationScaleX:1,annotationScaleY:1,annotationFrame:false,exportWidth:1000,exportHeight:800,pdfWidthMM:150};}
 export function spec(handle,descriptor,p){
  if(!/^#[0-9a-fA-F]{6}$/.test(p.glyphColor))throw Error("Invalid glyph color");
  if(p.rangeMode==="fixed"&&!(p.max>p.min))throw Error("Fixed range must be increasing");

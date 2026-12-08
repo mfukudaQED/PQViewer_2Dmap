@@ -25,7 +25,7 @@ paletteButton.onclick=()=>{paletteMenu.hidden=!paletteMenu.hidden;};
 function refreshPalette(){refs.paletteSample.style.background="linear-gradient(90deg,"+Array.from({length:33},(_,i)=>"rgb("+colorAt(i/32,settings.colormapId,settings.reverse,settings.bands).join(",")+")").join(",")+")";}
 // Keep auto labels visible in the controls while preserving custom labels.
 function labelsFor(d){
- const u=d.descriptor.coordinates.unit,unit=u==="unknown"||!u?"":u==="Å"?" ($\\mathrm{\\AA}$)":" ("+u+")";
+ const u=d.descriptor.coordinates.unit,unit=u==="unknown"||!u?"":(u==="Å"||u==="Å")?" (Å)":" ("+u+")";
  return {xLabel:"$x$"+unit,yLabel:"$y$"+unit};
 }
 function withLabels(p,d,oldData=null){const q={...p},auto=labelsFor(d),old=oldData?labelsFor(oldData):{};
@@ -38,6 +38,7 @@ function annotationValues(a){return Object.fromEntries(Object.entries(annotation
 function annotationFromSettings(p,prev){return {...prev,...Object.fromEntries(Object.entries(annotationKeys).map(([k,v])=>[v,p[k]]))};}
 function migrateSettings(p){
  const q={...p};
+ if(q.glyphBarSide===undefined)q.glyphBarSide=q.barSide??base.glyphBarSide;
  for(const k of ["x","y"]){
   if(q[k+"TickFormat"]===undefined)q[k+"TickFormat"]=q.tickFormat??base.tickFormat;
   if(q[k+"TickDigits"]===undefined)q[k+"TickDigits"]=q.tickDigits??base.tickDigits;
@@ -88,7 +89,7 @@ function checkedSettings(candidate){
  }
  for(const e of controls){const v=next[e.dataset.setting];
   if(e.tagName==="SELECT"&&![...e.options].some(o=>o.value===v))throw Error("Invalid "+e.dataset.setting);
-  if(e.type==="number"&&(!Number.isFinite(v)||e.min!==""&&v<Number(e.min)||e.max!==""&&v>Number(e.max)||e.step!=="any"&&e.step!==""&&Number(e.step)===1&&!Number.isInteger(v)))throw Error("Invalid "+e.dataset.setting);
+  if((e.type==="number"||e.type==="range")&&(!Number.isFinite(v)||e.min!==""&&v<Number(e.min)||e.max!==""&&v>Number(e.max)||e.step!=="any"&&e.step!==""&&Number(e.step)===1&&!Number.isInteger(v)))throw Error("Invalid "+e.dataset.setting);
   if(e.type==="color"&&!/^#[0-9a-fA-F]{6}$/.test(v))throw Error("Invalid color");
  }
  if(!Number.isInteger(next.exportWidth)||!Number.isInteger(next.exportHeight)||next.exportWidth*next.exportHeight>8000000)throw Error("Export limit: 8,000,000 pixels");
@@ -141,7 +142,7 @@ for(const event of ["pointerup","pointercancel","lostpointercapture"])resizeHand
 function addPlot(copy=false){
  if(plots.length>=8){say("Maximum eight plots");return;}
  saveActive();const from=active,node=document.createElement("div");node.className="plotCell";node.tabIndex=0;plotGrid.append(node);
- const p={id:++nextPlotId,row:0,col:0,node,renderer:new SpatialPlot2DBackend(node),settings:copy&&from?{...from.settings}:withLabels(base,prepareGrid(demoGrid())),data:copy&&from?from.data:prepareGrid(demoGrid()),sourceId:++globalSourceId,raw:copy&&from?from.raw:null,sourceName:copy&&from?from.sourceName:"Synthetic demo",annotations:copy&&from?structuredClone(from.annotations):[newAnnotation()],annotationIndex:0,marks:copy&&from?structuredClone(from.marks):[]};
+ const p={id:++nextPlotId,row:0,col:0,node,renderer:new SpatialPlot2DBackend(node),settings:copy&&from?{...from.settings}:withLabels({...base,plotAspect:1,exportHeight:base.exportWidth},prepareGrid(demoGrid())),data:copy&&from?from.data:prepareGrid(demoGrid()),sourceId:++globalSourceId,raw:copy&&from?from.raw:null,sourceName:copy&&from?from.sourceName:"Synthetic demo",annotations:copy&&from?structuredClone(from.annotations):[newAnnotation()],annotationIndex:0,marks:copy&&from?structuredClone(from.marks):[]};
  try{computeLayout([...plots,p]);}catch(e){p.renderer.dispose();node.remove();throw e;}plots.push(p);bindPlot(p);selectPlot(p);layoutGrid();lastLayout=layoutState();
  try{renderAll();}catch(e){refs.multiShareX.checked=refs.multiShareY.checked=refs.multiShareColor.checked=false;renderAll();say("Shared settings disabled: "+e.message);return;}say("Loaded "+p.sourceName);
 }
@@ -276,7 +277,7 @@ const styleExcluded=new Set("xMin xMax yMin yMax axisRange min max rangeMode nor
 function styleOnly(s){return Object.fromEntries(Object.entries(s).filter(([k])=>Object.hasOwn(base,k)&&!styleExcluded.has(k)));}
 refs.saveStyle.onclick=()=>download(new Blob([JSON.stringify({schema:"PQViewer_2Dmap-style",version:1,style:styleOnly(settings)},null,2)],{type:"application/json"}),"2dmap-style.json");
 refs.loadStyle.onclick=()=>refs.styleFile.click();
-refs.styleFile.onchange=async()=>{try{const f=refs.styleFile.files[0];if(!f)return;if(f.size>262144)throw Error("Style too large");const j=JSON.parse(await f.text());if(j.schema!=="PQViewer_2Dmap-style"||j.version!==1||!j.style||Array.isArray(j.style)||typeof j.style!=="object")throw Error("Invalid style");const {q,changed}=resetScaleView({...settings,...styleOnly(checkedSettings(j.style))});commit(data,q);if(changed.length)delete active.rectangleRestore;say("Style restored");}catch(e){fail(e);}finally{refs.styleFile.value="";}};
+refs.styleFile.onchange=async()=>{try{const f=refs.styleFile.files[0];if(!f)return;if(f.size>262144)throw Error("Style too large");const j=JSON.parse(await f.text());if(j.schema!=="PQViewer_2Dmap-style"||j.version!==1||!j.style||Array.isArray(j.style)||typeof j.style!=="object")throw Error("Invalid style");const {q,changed}=resetScaleView({...settings,...styleOnly(checkedSettings({...j.style,glyphBarSide:j.style.glyphBarSide??j.style.barSide??base.glyphBarSide}))});commit(data,q);if(changed.length)delete active.rectangleRestore;say("Style restored");}catch(e){fail(e);}finally{refs.styleFile.value="";}};
 
 function demoData(kind){
  if(kind===0)return prepareGrid(demoGrid());
@@ -288,7 +289,7 @@ function demoData(kind){
 function demo(kind){
  stopPlayback();++loadGeneration;
  try{
-  const kinds=kind===4?[0,1,2,3]:[kind],names=["Scalar field","Contour","Vector field","Tensor field"],prepared=kinds.map(k=>({data:demoData(k),settings:{...base,showMap:k!==1,contours:k<2,zeroContour:k===1,showGlyphs:k>=2,title:names[k]}}));
+  const kinds=kind===4?[0,1,2,3]:[kind],names=["Scalar field","Contour","Vector field","Tensor field"],prepared=kinds.map(k=>({data:demoData(k),settings:{...base,plotAspect:1,exportHeight:base.exportWidth,showMap:k!==1,contours:k<2,zeroContour:k===1,showGlyphs:k>=2,title:names[k]}}));
   // Replace the active plot only, except the explicit multiplot demonstration.
   if(kind===4){refs.multiRows.value="0";if(plots.length>5)throw Error("Multiplot demo requires room for three additional plots (maximum eight)");refs.multiShareX.checked=refs.multiShareY.checked=refs.multiShareColor.checked=false;refs.multiCols.value="2";}
   for(let i=0;i<prepared.length;i++){
@@ -309,7 +310,7 @@ const drop=$("drop");for(const type of ["dragover","dragenter"])drop.addEventLis
 drop.addEventListener("dragleave",()=>drop.classList.remove("drag"));
 drop.addEventListener("drop",e=>{e.preventDefault();drop.classList.remove("drag");openFiles([...e.dataTransfer.files]);});
 refs.reloadData.onclick=()=>{try{stopPlayback();if(!raw)throw Error("Load a data file first");activateDataset(addDataset(parseGrid(raw.text,raw.name,opts()),raw.name+" (reparsed)",raw));}catch(e){fail(e);}};
-for(const e of controls){const apply=()=>change({[e.dataset.setting]:e.type==="checkbox"?e.checked:e.type==="number"?Number(e.value):e.value});e.addEventListener("change",apply);if(e.type==="range"||e.type==="color")e.addEventListener("input",apply);}
+for(const e of controls){const apply=()=>change({[e.dataset.setting]:e.type==="checkbox"?e.checked:(e.type==="number"||e.type==="range")?Number(e.value):e.value});e.addEventListener("change",apply);if(e.type==="range"||e.type==="color")e.addEventListener("input",apply);}
 function fold(node,head,cls,toggleCls){const b=document.createElement("button");b.type="button";b.className=toggleCls;head.prepend(b);const set=closed=>{node.classList.toggle(cls,closed);b.textContent=closed?"+":"−";b.setAttribute("aria-expanded",String(!closed));};b.setAttribute("aria-label","Toggle "+head.textContent);set(false);head.addEventListener("click",e=>{if(e.target.closest(".helpBtn"))return;set(!node.classList.contains(cls));});return set;}
 const folds=[...panel.querySelectorAll(".grp")].map(g=>fold(g,g.querySelector(":scope > h4"),"grpCollapsed","grpToggle"));
 const subfolds=[...panel.querySelectorAll(".subgrp")].map(g=>fold(g,g.querySelector(":scope > .subTitle"),"subCollapsed","subToggle"));
@@ -320,7 +321,7 @@ function updatePanel(){main.classList.toggle("panelCollapsed",!panel.open);const
 panel.addEventListener("toggle",updatePanel);
 const groups=[...panel.querySelectorAll(".grp")],subs=[...panel.querySelectorAll(".subgrp")];
 const expert=new Set("multiShareX multiShareY multiShareColor x0 y0 dx dy normalization manualLevels marginLeft marginRight marginTop marginBottom glyphNormalize glyphRange glyphMin glyphMax pdfWidthMM".split(" "));
-const basic=new Set("xScale yScale logAxisInfo dataset animPlay animPrev animNext animFrame animStatus zoomMode dragMode crosshair plotList sourceInfo addPlot dupPlot delPlot activePlot title titleShow panelLabel panelLabelShow inputFormat showMap colormapId paletteSample reverse rangeMode min max contours count contourColor showAxes xLabel yLabel xLabelShow yLabelShow xTickShow yTickShow aspect showMapBar mapLabel barWidth barFormat barDigits barLabelShow xTickDirection yTickDirection axisFont axisSize tickSize mathScale showGlyphs showAtoms zoomIn zoomOut fit cursor annotationTarget addAnnotation removeAnnotation annotation annotationShow annotationX annotationY annotationRotation annotationSize".split(" "));
+const basic=new Set("xScale yScale logAxisInfo dataset animPlay animPrev animNext animFrame animStatus zoomMode dragMode crosshair plotList sourceInfo addPlot dupPlot delPlot activePlot title titleShow panelLabel panelLabelShow inputFormat showMap colormapId paletteSample reverse rangeMode min max contours count contourColor showAxes xLabel yLabel xLabelShow yLabelShow xTickShow yTickShow aspect showMapBar mapLabel barSide barDX barDY glyphBarSide barWidth barFormat barDigits barLabelShow xTickDirection yTickDirection axisFont axisSize tickSize mathScale showGlyphs showAtoms zoomIn zoomOut fit cursor annotationTarget addAnnotation removeAnnotation annotation annotationShow annotationX annotationY annotationRotation annotationSize".split(" "));
 const detailItems=[];
 for(const g of groups)for(const item of g.querySelectorAll(".grid > *, .subgrp > *")){
  if(item.matches(".subgrp,.subTitle"))continue;

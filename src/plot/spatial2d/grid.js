@@ -50,7 +50,7 @@ export function sampleGridIndex(g,values,mask,i,j){
  return sum;
 }
 export function demoGrid(){
- const w=81,h=65,values=[],mask=[];
- for(let j=0;j<h;j++)for(let i=0;i<w;i++){const x=(i-40)/14,y=(j-32)/14;values.push(Math.exp(-((x+1)**2+y*y))-0.8*Math.exp(-((x-1)**2+(y-.5)**2)));mask.push(i<7&&j>52?0:1);}
- return {dimensions:[w,h],coordinates:{origin:[-4,-3],stepU:[.1,0],stepV:[.025,.1],unit:"Å",sampling:"nodes"},quantity:"Synthetic scalar field",unit:"a.u.",values,mask};
+ const w=81,h=81,values=[];
+ for(let j=0;j<h;j++)for(let i=0;i<w;i++){const x=(i-40)/14,y=(j-40)/14;values.push(Math.exp(-((x+1)**2+y*y))-0.8*Math.exp(-((x-1)**2+(y-.5)**2)));}
+ return {dimensions:[w,h],coordinates:{origin:[-4,-4],stepU:[.1,0],stepV:[0,.1],unit:"Å",sampling:"nodes"},quantity:"Synthetic scalar field",unit:"a.u.",values};
 }
