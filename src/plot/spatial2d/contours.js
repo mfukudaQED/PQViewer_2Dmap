@@ -46,7 +46,10 @@ export function contourSegments(g,values,mask,levels,{maxSegments=500000,maxWork
 function marchCell(a,b,c,d,x,y,x1,y1,lev,legacy,add){
  const side=a<lev;if((b<lev)===side&&(c<lev)===side&&(d<lev)===side)return;
  const vs=[a,b,c,d],p=[[x,y],[x1,y],[x1,y1],[x,y1]],pts=[];
- for(let k=0;k<4;k++){const l=(k+1)%4,a=vs[k],b=vs[l];if((a<lev)===(b<lev))continue;const t=clamp((lev-a)/(b-a),0,1);pts.push([p[k][0]+(p[l][0]-p[k][0])*t,p[k][1]+(p[l][1]-p[k][1])*t]);}
+ for(let k=0;k<4;k++){const l=(k+1)%4,a=vs[k],b=vs[l];if((a<lev)===(b<lev))continue;// Use a canonical edge direction for nonlegacy shared edges, so adjacent
+  // cells produce identical endpoints rather than roundoff-dependent gaps.
+  const i=!legacy&&k>=2?l:k,j=i===k?l:k,t=clamp((lev-vs[i])/(vs[j]-vs[i]),0,1);
+  pts.push(!legacy&&t===0?p[i].slice():!legacy&&t===1?p[j].slice():[p[i][0]+(p[j][0]-p[i][0])*t,p[i][1]+(p[j][1]-p[i][1])*t]);}
  if(pts.length===2)add(pts[0],pts[1]);
  else if(pts.length===4){
   const d=vs.map(v=>v-lev),s=Math.max(...d.map(Math.abs)),q=(d[0]/s)*(d[2]/s)-(d[1]/s)*(d[3]/s);
@@ -134,4 +137,35 @@ export function legacyContourSettings(rawRange,settings){
  const levels=settings.legacyLevels??Array.from({length:n-1},(_,i)=>range[0]+(range[1]-range[0])*(i+1)/n);
  if(!Array.isArray(levels)||levels.length>120||!levels.every(Number.isFinite))throw Error("Invalid legacy contour levels");
  return {range,levels};
+}
+
+// Line patterns follow PQViewer_Line (index.html, blob cffac0b63984d13c4c6924dec0d38dbf8dfdb1bb).
+export function contourDashPattern(style,on=8,gap=4,dot=2){
+ on=Math.max(0,+on||0);gap=Math.max(0,+gap||0);dot=Math.max(0,+dot||0);
+ const a=style==="dashed"?[on,gap]:style==="dotted"?[dot,gap]:style==="dash-dot"?[on,gap,dot,gap]:style==="long-dash"?[on*1.8,gap]:style==="long-dash-dot"?[on*1.8,gap,dot,gap]:style==="dash-dot-dot"?[on,gap,dot,gap,dot,gap]:style==="sparse-dot"?[dot,gap*2.2]:style==="dense-dash"?[Math.max(2,on*.7),Math.max(1,gap*.5)]:[];
+ return a.some(v=>v>0)?a:[];
+}
+
+// Connect only identical endpoints at the same level. Split at branches instead
+// of guessing topology. Ordinary marching squares emits canonical endpoints.
+export function joinContourSegments(segments){
+ const levels=new Map(),out=[];
+ for(const s of segments){if(!levels.has(s.level))levels.set(s.level,[]);levels.get(s.level).push(s);}
+ for(const [level,items] of levels){
+  const vertices=new Map(),edges=[];
+  const vertex=p=>{const key=p[0]+","+p[1];let v=vertices.get(key);if(!v){v={p,edges:[]};vertices.set(key,v);}return v;};
+  for(const s of items){const a=vertex(s.a),b=vertex(s.b);if(a===b)continue;const edge={a,b,used:false};a.edges.push(edge);b.edges.push(edge);edges.push(edge);}
+  const walk=(start,edge)=>{
+   let v=start;const points=[v.p];
+   while(edge&&!edge.used){
+    edge.used=true;v=edge.a===v?edge.b:edge.a;points.push(v.p);
+    if(v===start||v.edges.length!==2)break;
+    edge=v.edges.find(e=>!e.used);
+   }
+   out.push({level,points});
+  };
+  for(const v of vertices.values())if(v.edges.length!==2)for(const e of v.edges)if(!e.used)walk(v,e);
+  for(const e of edges)if(!e.used)walk(e.a,e);
+ }
+ return out;
 }

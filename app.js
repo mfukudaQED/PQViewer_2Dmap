@@ -3,6 +3,7 @@ import {SpatialPlot2DBackend,validatePlotLayout,axisGeometry,resolveAxisBounds,a
 import {defaultPlotSettings,spec} from "./src/plot/spatial2d/settings.js";
 import {prepareGrid,demoGrid,gridGeometry} from "./src/plot/spatial2d/grid.js";
 import {palettes,colorAt} from "./src/plot/spatial2d/color.js";
+import {contourDashPattern} from "./src/plot/spatial2d/contours.js";
 import {parseGrid,gridCSV,expressionGrid,transformScalarGrid} from "./src/plot/input.js";
 import {hybridPDF} from "./src/plot/pdf.js";
 
@@ -21,6 +22,30 @@ const paletteButton=document.createElement("button");paletteButton.className="st
 const picker=document.createElement("span");picker.className="stylePicker";picker.append(paletteButton,paletteMenu);refs.palette.after(picker);
 for(const v of palettes){const b=document.createElement("button");b.type="button";b.className="stylePickerItem";b.textContent=v;const sw=document.createElement("span");sw.className="swatch";sw.style.background="linear-gradient(90deg,"+Array.from({length:17},(_,i)=>"rgb("+colorAt(i/16,v).join(",")+")").join(",")+")";b.append(sw);b.onclick=()=>{change({colormapId:v});paletteMenu.hidden=true;};paletteMenu.append(b);}
 paletteButton.onclick=()=>{paletteMenu.hidden=!paletteMenu.hidden;};
+const panelSummary=panel.querySelector("summary");
+function measurePanelHeader(){panel.style.setProperty("--panelSummaryHeight",panelSummary.getBoundingClientRect().height+"px");}
+const panelHeaderObserver=new ResizeObserver(measurePanelHeader);panelHeaderObserver.observe(panelSummary);
+
+// Keep the native select as the Config/setting owner and present a line preview menu.
+const lineSelect=refs.contourLineStyle,linePicker=document.createElement("span"),lineButton=document.createElement("button"),lineMenu=document.createElement("div");
+linePicker.className="stylePicker";lineButton.type="button";lineButton.className="stylePickerBtn";lineButton.id="contourLinePicker";lineButton.setAttribute("aria-label","Contour line style");lineButton.setAttribute("aria-expanded","false");lineMenu.className="stylePickerMenu contourLineMenu";lineMenu.hidden=true;
+lineSelect.classList.add("nativeHiddenSelect");lineSelect.after(linePicker);linePicker.append(lineButton,lineMenu);
+function linePreview(kind){
+ const svg=document.createElementNS("http://www.w3.org/2000/svg","svg"),path=document.createElementNS(svg.namespaceURI,"path");
+ svg.setAttribute("class","contourLinePreview");svg.setAttribute("viewBox","0 0 54 16");svg.setAttribute("aria-hidden","true");
+ path.setAttribute("d","M2 8 H52");path.setAttribute("stroke",settings.contourColor);path.setAttribute("stroke-width",Math.min(8,settings.width));path.setAttribute("fill","none");
+ const a=contourDashPattern(kind,settings.contourDashLength,settings.contourGapLength,settings.contourDotLength);if(a.length)path.setAttribute("stroke-dasharray",a.join(" "));svg.append(path);return svg;
+}
+function closeLineMenu(){lineMenu.hidden=true;lineButton.setAttribute("aria-expanded","false");}
+function refreshLinePicker(){
+ lineButton.replaceChildren(linePreview(settings.contourDash),document.createTextNode("▾"));lineButton.title=settings.contourDash;
+ for(const b of lineMenu.children){b.replaceChildren(document.createTextNode(b.dataset.lineStyle),linePreview(b.dataset.lineStyle));b.classList.toggle("active",b.dataset.lineStyle===settings.contourDash);b.setAttribute("aria-pressed",String(b.dataset.lineStyle===settings.contourDash));}
+}
+for(const o of lineSelect.options){const b=document.createElement("button");b.type="button";b.className="stylePickerItem";b.dataset.lineStyle=o.value;b.onclick=e=>{e.preventDefault();e.stopPropagation();change({contourDash:o.value});closeLineMenu();lineButton.focus();};lineMenu.append(b);}
+lineButton.onclick=e=>{e.preventDefault();e.stopPropagation();lineMenu.hidden=!lineMenu.hidden;lineButton.setAttribute("aria-expanded",String(!lineMenu.hidden));};
+const closeOutside=e=>{if(!linePicker.contains(e.target))closeLineMenu();};
+panel.addEventListener("click",closeOutside);document.addEventListener("click",closeOutside);
+linePicker.addEventListener("keydown",e=>{if(e.key==="Escape"){closeLineMenu();lineButton.focus();e.stopPropagation();}});
 
 function refreshPalette(){refs.paletteSample.style.background="linear-gradient(90deg,"+Array.from({length:33},(_,i)=>"rgb("+colorAt(i/32,settings.colormapId,settings.reverse,settings.bands).join(",")+")").join(",")+")";}
 // Keep auto labels visible in the controls while preserving custom labels.
@@ -36,8 +61,14 @@ const annotationKeys={annotation:"text",annotationX:"x",annotationY:"y",annotati
 function newAnnotation(text=""){return {text,x:.1,y:.15,size:16,show:true,font:"Times New Roman",color:"#172033",rotation:0,scaleX:1,scaleY:1,frame:false,anchor:"center"};}
 function annotationValues(a){return Object.fromEntries(Object.entries(annotationKeys).map(([k,v])=>[k,a[v]??base[k]]));}
 function annotationFromSettings(p,prev){return {...prev,...Object.fromEntries(Object.entries(annotationKeys).map(([k,v])=>[v,p[k]]))};}
-function migrateSettings(p){
+function migrateContourStyle(p){
  const q={...p};
+ if(q.contourDash==="dashed")q.contourDashLength??=6;
+ if(q.contourDash==="dotted"){q.contourDotLength??=1;q.contourGapLength??=3;}
+ return q;
+}
+function migrateSettings(p){
+ const q=migrateContourStyle(p);
  if(q.glyphBarSide===undefined)q.glyphBarSide=q.barSide??base.glyphBarSide;
  for(const k of ["x","y"]){
   if(q[k+"TickFormat"]===undefined)q[k+"TickFormat"]=q.tickFormat??base.tickFormat;
@@ -79,7 +110,7 @@ function updateLogInfo(){
  refs.logAxisInfo.textContent=message.join(" · ");
  for(const e of controls)if(e.dataset.setting==="aspect")e.title=log.length?"Physical Equal is retained but Free is used for log axes":"";
 }
-function writeControls(){for(const e of controls){const v=settings[e.dataset.setting];if(e.type==="checkbox")e.checked=v;else e.value=v;}refreshPalette();applyUIStyle();updateLogInfo();}
+function writeControls(){for(const e of controls){const v=settings[e.dataset.setting];if(e.type==="checkbox")e.checked=v;else e.value=v;}refreshPalette();refreshLinePicker();applyUIStyle();updateLogInfo();}
 function checkedSettings(candidate){
  const next={...base};
  for(const [k,v] of Object.entries(candidate)){
@@ -277,7 +308,7 @@ const styleExcluded=new Set("xMin xMax yMin yMax axisRange min max rangeMode nor
 function styleOnly(s){return Object.fromEntries(Object.entries(s).filter(([k])=>Object.hasOwn(base,k)&&!styleExcluded.has(k)));}
 refs.saveStyle.onclick=()=>download(new Blob([JSON.stringify({schema:"PQViewer_2Dmap-style",version:1,style:styleOnly(settings)},null,2)],{type:"application/json"}),"2dmap-style.json");
 refs.loadStyle.onclick=()=>refs.styleFile.click();
-refs.styleFile.onchange=async()=>{try{const f=refs.styleFile.files[0];if(!f)return;if(f.size>262144)throw Error("Style too large");const j=JSON.parse(await f.text());if(j.schema!=="PQViewer_2Dmap-style"||j.version!==1||!j.style||Array.isArray(j.style)||typeof j.style!=="object")throw Error("Invalid style");const {q,changed}=resetScaleView({...settings,...styleOnly(checkedSettings({...j.style,glyphBarSide:j.style.glyphBarSide??j.style.barSide??base.glyphBarSide}))});commit(data,q);if(changed.length)delete active.rectangleRestore;say("Style restored");}catch(e){fail(e);}finally{refs.styleFile.value="";}};
+refs.styleFile.onchange=async()=>{try{const f=refs.styleFile.files[0];if(!f)return;if(f.size>262144)throw Error("Style too large");const j=JSON.parse(await f.text());if(j.schema!=="PQViewer_2Dmap-style"||j.version!==1||!j.style||Array.isArray(j.style)||typeof j.style!=="object")throw Error("Invalid style");const {q,changed}=resetScaleView({...settings,...styleOnly(checkedSettings(migrateContourStyle({...j.style,glyphBarSide:j.style.glyphBarSide??j.style.barSide??base.glyphBarSide})))});commit(data,q);if(changed.length)delete active.rectangleRestore;say("Style restored");}catch(e){fail(e);}finally{refs.styleFile.value="";}};
 
 function demoData(kind){
  if(kind===0)return prepareGrid(demoGrid());
@@ -317,11 +348,11 @@ const subfolds=[...panel.querySelectorAll(".subgrp")].map(g=>fold(g,g.querySelec
 refs.collapseAll.onclick=e=>{e.preventDefault();e.stopPropagation();folds.forEach(f=>f(true));subfolds.forEach(f=>f(true));};
 refs.panelPos.onclick=e=>e.stopPropagation();
 refs.panelPos.onchange=()=>{main.classList.toggle("mainBottom",refs.panelPos.value==="bottom");renderer?.schedule();};
-function updatePanel(){main.classList.toggle("panelCollapsed",!panel.open);const b=$("controlToggle");b.classList.toggle("active",panel.open||!!popup);b.setAttribute("aria-expanded",String(panel.open||!!popup));for(const p of plots)p.renderer.schedule();}
+function updatePanel(){measurePanelHeader();main.classList.toggle("panelCollapsed",!panel.open);const b=$("controlToggle");b.classList.toggle("active",panel.open||!!popup);b.setAttribute("aria-expanded",String(panel.open||!!popup));for(const p of plots)p.renderer.schedule();}
 panel.addEventListener("toggle",updatePanel);
 const groups=[...panel.querySelectorAll(".grp")],subs=[...panel.querySelectorAll(".subgrp")];
 const expert=new Set("multiShareX multiShareY multiShareColor x0 y0 dx dy normalization manualLevels marginLeft marginRight marginTop marginBottom glyphNormalize glyphRange glyphMin glyphMax pdfWidthMM".split(" "));
-const basic=new Set("xScale yScale logAxisInfo dataset animPlay animPrev animNext animFrame animStatus zoomMode dragMode crosshair plotList sourceInfo addPlot dupPlot delPlot activePlot title titleShow panelLabel panelLabelShow inputFormat showMap colormapId paletteSample reverse rangeMode min max contours count contourColor showAxes xLabel yLabel xLabelShow yLabelShow xTickShow yTickShow aspect showMapBar mapLabel barSide barDX barDY glyphBarSide barWidth barFormat barDigits barLabelShow xTickDirection yTickDirection axisFont axisSize tickSize mathScale showGlyphs showAtoms zoomIn zoomOut fit cursor annotationTarget addAnnotation removeAnnotation annotation annotationShow annotationX annotationY annotationRotation annotationSize".split(" "));
+const basic=new Set("xScale yScale logAxisInfo dataset animPlay animPrev animNext animFrame animStatus zoomMode dragMode crosshair plotList sourceInfo addPlot dupPlot delPlot activePlot title titleShow panelLabel panelLabelShow inputFormat showMap colormapId paletteSample reverse rangeMode min max contours count contourColor contourDash width showAxes xLabel yLabel xLabelShow yLabelShow xTickShow yTickShow aspect showMapBar mapLabel barSide barDX barDY glyphBarSide barWidth barFormat barDigits barLabelShow xTickDirection yTickDirection axisFont axisSize tickSize mathScale showGlyphs showAtoms zoomIn zoomOut fit cursor annotationTarget addAnnotation removeAnnotation annotation annotationShow annotationX annotationY annotationRotation annotationSize".split(" "));
 const detailItems=[];
 for(const g of groups)for(const item of g.querySelectorAll(".grid > *, .subgrp > *")){
  if(item.matches(".subgrp,.subTitle"))continue;

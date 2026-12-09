@@ -168,3 +168,18 @@ body[data-theme=dark] .small,body[data-theme=dark] .subTitle{color:#ccc}
 #guideDialog{max-width:min(480px,90vw);border:1px solid #aaa;border-radius:8px;background:#fff;color:#222;font-family:var(--uiFont);font-size:var(--uiFontSize);padding:16px}
 #guideDialog::backdrop{background:#0005}body[data-theme=dark] #guideDialog{background:#303030;color:#eee}
 #pqvSettingsDetail button[aria-pressed=true],.pqcaPanelIconBtn.active{background:var(--pqv-accent,#1976d2)}
+
+/* Keep the controls accessible while scrolling in every panel position. */
+#controlPanel[open]{overflow:auto;--panelHeaderBg:#fbfbfb;--panelSummaryHeight:0px;overscroll-behavior:contain}
+#controlPanel[open]>summary{position:sticky;top:0;z-index:62;background:var(--panelHeaderBg);padding-bottom:4px}
+#controlPanel[open]>#pqvControlTop{position:sticky;top:var(--panelSummaryHeight);z-index:61;background:var(--panelHeaderBg);display:flow-root;padding-bottom:4px}
+#controlPanel #controlSearchBox{position:static}
+body[data-theme=dark] #controlPanel[open]{--panelHeaderBg:#303030}
+#main.mainBottom #controlPanel[open]{height:min(var(--panelH),75vh);height:min(var(--panelH),75dvh);resize:vertical}
+body.popout #main #controlPanel[open]{height:calc(100vh - 76px);height:calc(100dvh - 76px);min-height:120px;resize:none;overflow:auto}
+@media(max-width:760px){#main #controlPanel[open]{height:min(var(--panelH),75vh);height:min(var(--panelH),75dvh);resize:none}}
+.contourLineMenu{min-width:190px;max-height:290px}
+.contourLineMenu[hidden]{display:none!important}
+.contourLineMenu .stylePickerItem{width:100%;justify-content:space-between;gap:8px}
+.contourLinePreview{display:block;flex:none;width:54px;height:16px}
+#contourLineStyle.nativeHiddenSelect{display:none}

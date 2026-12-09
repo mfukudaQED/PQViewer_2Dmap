@@ -1,6 +1,6 @@
 import {gridGeometry,sampleGrid,sampleGridIndex} from "./grid.js";
 import {rgba,colorAt,writeRGBA,scaleValue} from "./color.js";
-import {contourLevels} from "./contours.js";
+import {contourLevels,contourDashPattern,joinContourSegments} from "./contours.js";
 const NS="http://www.w3.org/2000/svg";
 function el(tag,attrs={},text){const e=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);if(text!==undefined)e.textContent=text;return e;}
 const fmt=x=>Math.abs(x)>1e4||x!==0&&Math.abs(x)<.001?x.toExponential(2):Number(x.toPrecision(5)).toString();
@@ -184,13 +184,26 @@ export function projectSegment(L,a,b,tolerance=.5){
  }
  split(u,v,p,q,0);return out;
 }
+// Reuse the physical contour chains for both raster and vector rendering.
+export function projectContour(L,points){
+ const paths=[];let path=[];
+ const flush=()=>{if(path.length>1)paths.push(path);path=[];};
+ for(let i=1;i<points.length;i++){
+  const pts=projectSegment(L,points[i-1],points[i]);
+  if(!pts.length){flush();continue;}
+  const last=path[path.length-1];
+  if(last&&last[0]===pts[0][0]&&last[1]===pts[0][1]){for(let j=1;j<pts.length;j++)path.push(pts[j]);}
+  else{flush();path=pts;}
+ }
+ flush();return paths;
+}
 function drawLines(c,L,segments,spec,ratio,descriptor={}){
  const ctx=c.getContext("2d");ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,c.width,c.height);
  ctx.setTransform(ratio,0,0,ratio,0,0);ctx.save();const r=L.rect;ctx.beginPath();ctx.rect(r.x,r.y,r.w,r.h);ctx.clip();ctx.lineWidth=spec.contours.width;ctx.strokeStyle="rgba(20,20,20,.75)";ctx.beginPath();
- if(spec.contours.visible){
+ if(spec.contours.visible&&spec.contours.width>0){
  ctx.strokeStyle=spec.contours.color||"#222222";
- ctx.setLineDash(spec.contours.dash==="dashed"?[6,4]:spec.contours.dash==="dotted"?[1,3]:[]);
- const trace=s=>{const pts=projectSegment(L,s.a,s.b);if(pts.length){ctx.moveTo(...pts[0]);for(let i=1;i<pts.length;i++)ctx.lineTo(...pts[i]);}};
+ ctx.setLineDash(contourDashPattern(spec.contours.dash,spec.contours.dashLength,spec.contours.gapLength,spec.contours.dotLength));
+ const trace=s=>{for(const pts of projectContour(L,s.points)){ctx.moveTo(...pts[0]);for(let i=1;i<pts.length;i++)ctx.lineTo(...pts[i]);}};
  for(const s of segments){if(spec.contours.zero&&s.level===0)continue;trace(s);}ctx.stroke();
  if(spec.contours.zero){ctx.setLineDash([]);ctx.lineWidth=spec.contours.width*2;ctx.beginPath();for(const s of segments)if(s.level===0)trace(s);ctx.stroke();}
  ctx.setLineDash([]);
@@ -432,8 +445,8 @@ function axes(svg,L,d,scale,w,h,glyphScale=null){
    const label=(glyph?p.glyphLabel:p.mapLabel)||(glyph?title:d.quantity)+(s.unit==="unknown"?"":" ("+s.unit+")");
    if(glyph&&p.glyphLabelShow)text(x+width/2,y-8,label,p.glyphBarLabelFont,p.glyphBarLabelSize,{"text-anchor":"middle"});
    if(!glyph&&p.barLabelShow){
-    const lx=edge-normal*(outward(dir,len)+tickWidth+10)+(left?-0.4:0.8)*p.barLabelSize+p.barLabelDX,ly=y+h/2+p.barLabelDY;
-    text(lx,ly,label,p.barLabelFont,p.barLabelSize,{"text-anchor":"middle",transform:"rotate(-90 "+lx+" "+ly+")"});
+    const lx=edge-normal*(outward(dir,len)+tickWidth+10)+(left?-0.4:0.4)*p.barLabelSize+p.barLabelDX,ly=y+h/2+p.barLabelDY;
+    text(lx,ly,label,p.barLabelFont,p.barLabelSize,{"text-anchor":"middle",transform:"rotate("+(left?-90:90)+" "+lx+" "+ly+")"});
    }
   }
   if(scale.resolvedMin===null)text(r.x+r.w/2,r.y+r.h/2,"No valid samples",p.tickFont,p.tickSize,{"text-anchor":"middle"});
@@ -451,11 +464,12 @@ function svgOverlay(svg,L,segments,spec,d){
  const r=L.rect,clipId="plot-clip-"+Math.random().toString(36).slice(2),defs=el("defs"),clip=el("clipPath",{id:clipId});
  clip.append(el("rect",{x:r.x,y:r.y,width:r.w,height:r.h}));defs.append(clip);svg.prepend(defs);
  const group=el("g",{"clip-path":"url(#"+clipId+")"});
- if(spec.contours.visible){
+ if(spec.contours.visible&&spec.contours.width>0){
   for(const zero of [false,true]){
    if(zero&&!spec.contours.zero)continue;
-   const path=segments.filter(s=>(spec.contours.zero&&s.level===0)===zero).map(s=>{const pts=projectSegment(L,s.a,s.b);return pts.length?"M"+pts.map(p=>p.join(" ")).join(" L"):"";}).join(" ");
-   if(path)group.append(el("path",{d:path,fill:"none",stroke:spec.contours.color||"#222","stroke-width":spec.contours.width*(zero?2:1),...(zero?{}:spec.contours.dash==="dashed"?{"stroke-dasharray":"6 4"}:spec.contours.dash==="dotted"?{"stroke-dasharray":"1 3"}:{})}));
+   const path=segments.filter(s=>(spec.contours.zero&&s.level===0)===zero).flatMap(s=>projectContour(L,s.points)).map(pts=>"M"+pts.map(p=>p.join(" ")).join(" L")).join(" ");
+    const pattern=zero?[]:contourDashPattern(spec.contours.dash,spec.contours.dashLength,spec.contours.gapLength,spec.contours.dotLength);
+   if(path)group.append(el("path",{d:path,fill:"none",stroke:spec.contours.color||"#222","stroke-width":spec.contours.width*(zero?2:1),...(pattern.length?{"stroke-dasharray":pattern.join(" ")}:{})}));
   }
  }
  let path="",circle=null;
@@ -480,7 +494,7 @@ export class SpatialPlot2DBackend {
  setSelectedAnnotation(index){if(this.selectedAnnotation!==index){this.selectedAnnotation=index;this.axisKey=null;this.schedule();}}
  setLinkedSelection(ids){this.linkedSelection=ids.slice();if(this.spec)this.spec.linkedSelection=this.linkedSelection;this.schedule();}
  cancelContour(){if(this.contourWorker){this.contourWorker.terminate();this.contourWorker=null;}this.pendingContour=null;this.contourFailure=null;}
- acceptContours(key,packed){this.segments=[];for(let i=0;i<packed.length;i+=5)this.segments.push({a:[packed[i],packed[i+1]],b:[packed[i+2],packed[i+3]],level:packed[i+4]});this.segmentKey=key;}
+ acceptContours(key,packed){const segments=[];for(let i=0;i<packed.length;i+=5)segments.push({a:[packed[i],packed[i+1]],b:[packed[i+2],packed[i+3]],level:packed[i+4]});this.segments=joinContourSegments(segments);this.segmentKey=key;}
  schedule(){if(this.raf)return;this.raf=requestAnimationFrame(()=>{this.raf=0;try{this.render();}catch(e){this.completedRevision=null;this.target.dispatchEvent(new CustomEvent("plot-error",{detail:e.message}));}});}
  render(){
   if(!this.spec)return false;const w=this.target.clientWidth,h=this.target.clientHeight;
