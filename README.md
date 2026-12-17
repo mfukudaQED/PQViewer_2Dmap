@@ -29,7 +29,7 @@ python3 -m http.server 8000 --bind 127.0.0.1
 
 Open http://localhost:8000/. The Demo menu offers scalar, contour, vector, tensor and multiplot examples. Load your own file by drag-and-drop or Open. Add, duplicate, delete or select plots in Plot Manager. Click the top-right gear to show or hide the Control Panel; Ctrl/Cmd-click the gear to detach it. Basic, Advanced and Expert change control visibility only. The magnifier opens function search across all detail levels.
 
-GitHub Pages: after publishing the public candidate to the repository main branch, choose Settings → Pages → Deploy from a branch → main → /(root). The public viewer is available at https://mfukudaqed.github.io/PQViewer_2Dmap/. A new local candidate is not live until deployed.
+GitHub Pages: after publishing the public candidate to the repository main branch, choose Settings → Pages → GitHub Actions and run the existing Deploy PQViewer 2Dmap workflow. The public viewer is available at https://mfukudaqed.github.io/PQViewer_2Dmap/. A new local candidate is not live until deployed.
 
 ### Data format
 
@@ -69,8 +69,12 @@ Revision 08 keeps the Control Panel header, detail level and expanded search fix
 
 ## Current status
 
-M2 Revision 08 development preview: independent viewer, up to eight plots, vector/tensor overlays, multi-panel PNG and hybrid PDF. Desktop Chromium, touch emulation and Control window tested. Physical iOS/Safari and maximum-size stress tests remain unverified. PQViewer_3DXR transfer, direct Cube/FieldCube slicing, and live synchronization are later milestones.
+v0.3.0 (M3c): independent viewer, up to eight plots, vector/tensor overlays, multi-panel PNG and hybrid PDF. Desktop Chromium, touch emulation and Control window tested. Physical iOS/Safari and maximum-size stress tests remain unverified. Live Slice requires the paired 3DXR release; direct standalone Cube/FieldCube loading and reverse selection synchronization are not supported.
 
 ## License
 
 Application code: MPL-2.0. See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md). Locally bundled fonts, MathJax, palettes and PDF libraries retain their respective notices.
+
+## Live Slice and vector/tensor maps
+
+In standalone 2Dmap, choose the map component independently of glyph settings; choose magnitude-scaled or fixed vector lengths and magnitude-based or fixed colors. In paired 3DXR plugin-preview-v2-09, use Slice → Show alongside 3D or Open linked 2D plot. The same-origin viewer forwards only the sampled plane in memory, without Field2D JSON. Changes to the plane refresh the plot while preserving its appearance. PNG/PDF/CSV export becomes available when the full-resolution result arrives. Direct Cube/FieldCube loading is performed in 3DXR, not standalone 2Dmap. Physical mobile devices and XR remain unverified for this integration.

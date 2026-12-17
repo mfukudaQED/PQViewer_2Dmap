@@ -4,14 +4,16 @@ import {defaultPlotSettings,spec} from "./src/plot/spatial2d/settings.js";
 import {prepareGrid,demoGrid,gridGeometry} from "./src/plot/spatial2d/grid.js";
 import {palettes,colorAt} from "./src/plot/spatial2d/color.js";
 import {contourDashPattern} from "./src/plot/spatial2d/contours.js";
-import {parseGrid,gridCSV,expressionGrid,transformScalarGrid} from "./src/plot/input.js";
+import {parseGrid,gridCSV,expressionGrid,transformScalarGrid,mapChannels,selectMapChannel,sameNodeGrid} from "./src/plot/input.js";
 import {hybridPDF} from "./src/plot/pdf.js";
+import {connectLiveSlice,liveToken} from "./src/plot/live-slice-link.js";
 
 const $=id=>document.getElementById(id),main=$("main"),panel=$("controlPanel"),plotGrid=$("plotGrid"),status=$("status"),file=$("file");
 const refs=Object.fromEntries([...panel.querySelectorAll("[id]")].map(e=>[e.id,e]));
 const controls=[...panel.querySelectorAll("[data-setting]")],base=defaultPlotSettings();
 let renderer=null,plot=null,plots=[],active=null,nextPlotId=0;
 let settings={...base},data=null,sourceId=0,revision=0,raw=null,sourceName="Synthetic demo",loadGeneration=0,exporting=false,popup=null,popupTimer=null;
+const linkedMode=!!liveToken(location.hash);let liveState={quality:"waiting",generation:0},liveStyleSink=null;
 const say=s=>{status.textContent=s;};
 const fail=e=>say("Error: "+(e.message||String(e)));
 const option=(v,label=v)=>new Option(label,v);
@@ -51,7 +53,7 @@ function refreshPalette(){refs.paletteSample.style.background="linear-gradient(9
 // Keep auto labels visible in the controls while preserving custom labels.
 function labelsFor(d){
  const u=d.descriptor.coordinates.unit,unit=u==="unknown"||!u?"":(u==="Å"||u==="Å")?" (Å)":" ("+u+")";
- return {xLabel:"$x$"+unit,yLabel:"$y$"+unit};
+ const [x,y]=d.descriptor.source?.linked?["$u$","$v$"]:["$x$","$y$"];return {xLabel:x+unit,yLabel:y+unit};
 }
 function withLabels(p,d,oldData=null){const q={...p},auto=labelsFor(d),old=oldData?labelsFor(oldData):{};
  for(const k of ["xLabel","yLabel"])if(!q[k]||q[k]===old[k])q[k]=auto[k];
@@ -63,6 +65,7 @@ function annotationValues(a){return Object.fromEntries(Object.entries(annotation
 function annotationFromSettings(p,prev){return {...prev,...Object.fromEntries(Object.entries(annotationKeys).map(([k,v])=>[v,p[k]]))};}
 function migrateContourStyle(p){
  const q={...p};
+ if(q.glyphLengthMode===undefined&&q.glyphNormalize!==undefined)q.glyphLengthMode="legacy";
  if(q.contourDash==="dashed")q.contourDashLength??=6;
  if(q.contourDash==="dotted"){q.contourDotLength??=1;q.contourGapLength??=3;}
  return q;
@@ -110,7 +113,9 @@ function updateLogInfo(){
  refs.logAxisInfo.textContent=message.join(" · ");
  for(const e of controls)if(e.dataset.setting==="aspect")e.title=log.length?"Physical Equal is retained but Free is used for log axes":"";
 }
-function writeControls(){for(const e of controls){const v=settings[e.dataset.setting];if(e.type==="checkbox")e.checked=v;else e.value=v;}refreshPalette();refreshLinePicker();applyUIStyle();updateLogInfo();}
+function writeControls(){refreshMapChoices();for(const e of controls){const v=settings[e.dataset.setting];if(e.type==="checkbox")e.checked=v;else e.value=v;}refs.glyphMagnitudeSource.disabled=settings.glyphColorMode!=="magnitude"||!data?.descriptor.glyphs?.some(g=>g.kind==="vector");
+ refs.glyphLengthMode.disabled=!data?.descriptor.glyphs?.some(g=>g.kind==="vector");
+ refreshPalette();refreshLinePicker();applyUIStyle();updateLogInfo();info();}
 function checkedSettings(candidate){
  const next={...base};
  for(const [k,v] of Object.entries(candidate)){
@@ -119,18 +124,44 @@ function checkedSettings(candidate){
   next[k]=v;
  }
  for(const e of controls){const v=next[e.dataset.setting];
-  if(e.tagName==="SELECT"&&![...e.options].some(o=>o.value===v))throw Error("Invalid "+e.dataset.setting);
+  if(e.tagName==="SELECT"&&e.dataset.setting!=="mapSource"&&![...e.options].some(o=>o.value===v))throw Error("Invalid "+e.dataset.setting);
   if((e.type==="number"||e.type==="range")&&(!Number.isFinite(v)||e.min!==""&&v<Number(e.min)||e.max!==""&&v>Number(e.max)||e.step!=="any"&&e.step!==""&&Number(e.step)===1&&!Number.isInteger(v)))throw Error("Invalid "+e.dataset.setting);
   if(e.type==="color"&&!/^#[0-9a-fA-F]{6}$/.test(v))throw Error("Invalid color");
  }
  if(!Number.isInteger(next.exportWidth)||!Number.isInteger(next.exportHeight)||next.exportWidth*next.exportHeight>8000000)throw Error("Export limit: 8,000,000 pixels");
- if(!next.showMap&&!next.contours)throw Error("Enable map or contours");
+ if(next.mapSource!=="original"&&next.mapSource!=="none"&&!next.mapSource.startsWith("dataset:")&&!["x","y","largest","smallest","trace","determinant","xx","xy","yy"].includes(next.mapSource))throw Error("Invalid Map Data");
  if([next.zoom,next.zoomX,next.zoomY].some(v=>!Number.isFinite(v)||v<.2||v>20))throw Error("Zoom outside range");
  return next;
 }
-function makeSpec(d,p,id,record=active){return spec({id:"grid-"+id,revision:1},d.descriptor,{...p,annotations:record?.annotations,marks:record?.marks});}
+const fieldKeys=new WeakMap();let nextFieldKey=0;
+function fieldKey(d){if(!fieldKeys.has(d))fieldKeys.set(d,++nextFieldKey);return fieldKeys.get(d);}
+function compatibleScalars(d){
+ if(!d)return [];
+ const matches=datasets.filter(q=>q.data!==d&&!q.data.field&&!q.data.descriptor.glyphs?.length&&sameNodeGrid(d,q.data));
+ return matches.filter(q=>matches.filter(other=>other.name===q.name).length===1);
+}
+function getMap(d,key){
+ if(key==="none")return null;
+ if(key.startsWith("dataset:")){
+  const q=compatibleScalars(d).find(q=>q.name===key.slice(8));if(!q)return null;
+  const {quantity,unit,statistics}=q.data.descriptor;
+  return {descriptor:{...d.descriptor,quantity,unit,statistics},arrays:q.data.arrays};
+ }
+ return selectMapChannel(d,key);
+}
+function refreshMapChoices(){
+ const original=data?.field?.type==="tensor"?"Frobenius norm":data?.field?.type==="vector"?"Magnitude":"Original";
+ const choices=[option("original",original),...mapChannels(data).map(([id,label])=>option(id,label)),...compatibleScalars(data).map(q=>option("dataset:"+q.name,q.name)),option("none","None")];
+ if(!choices.some(o=>o.value===settings.mapSource))choices.push(option(settings.mapSource,"Unavailable (map hidden)"));
+ refs.mapSource.replaceChildren(...choices);
+}
+function makeSpec(d,p,id,record=active,map=getMap(d,p.mapSource)){
+ const desc=(map||d).descriptor,hidden=!map;
+ const q=spec({id:"grid-"+id+":"+JSON.stringify([p.mapSource,fieldKey(map?.arrays||d.arrays)]),revision:1},desc,{...p,mapUnavailable:hidden,showMap:!hidden&&p.showMap,contours:!hidden&&p.contours,showMapBar:!hidden&&p.showMapBar,annotations:record?.annotations,marks:record?.marks});
+ return [q,map||d];
+}
 function saveActive(){if(active)Object.assign(active,{settings:{...settings},data,sourceId,raw,sourceName});}
-function info(){if(!active?.data)return;const d=active.data.descriptor,s=d.statistics;refs.sourceInfo.textContent=active.sourceName+" · "+d.dimensions.join(" × ")+" · "+d.quantity+" ("+d.unit+") · "+s.validCount+" valid / "+s.invalidCount+" masked";}
+function info(){if(!active?.data)return;const d=active.data.descriptor,m=getMap(active.data,active.settings.mapSource)?.descriptor,s=m?.statistics;refs.sourceInfo.textContent=active.sourceName+" · "+d.dimensions.join(" × ")+" · "+(m?m.quantity+" ("+m.unit+") · "+s.validCount+" valid / "+s.invalidCount+" masked":active.settings.mapSource==="none"?"No map":"Map data unavailable");}
 function refreshList(){refs.activePlot.replaceChildren(...plots.map((p,i)=>option(String(p.id),String(i+1)+": "+p.sourceName)));refs.activePlot.value=String(active?.id);refs.plotList.replaceChildren(...plots.map((p,i)=>{const row=document.createElement("div");row.className="plotRow";const b=document.createElement("button");b.textContent=(p===active?"● ":"○ ")+(i+1)+": "+p.sourceName;b.onclick=()=>selectPlot(p);row.append(b);return row;}));info();}
 function annotationControls(){active.renderer.setSelectedAnnotation(active.annotationIndex);refs.annotationTarget.replaceChildren(...active.annotations.map((a,i)=>option(String(i),String(i+1)+": "+(a.text||"(empty)"))));refs.annotationTarget.value=String(active.annotationIndex);refs.markList.textContent=active.marks.length?active.marks.map((m,i)=>(i+1)+": "+m.label).join(" · "):"No marks.";}
 function selectPlot(p){if(!p||p===active)return;saveActive();active?.renderer.setSelectedAnnotation(-1);active=p;renderer=p.renderer;plot=p.node;settings={...p.settings,...annotationValues(p.annotations[p.annotationIndex])};data=p.data;sourceId=p.sourceId;raw=p.raw;sourceName=p.sourceName;for(const q of plots)q.node.classList.toggle("active",q===p);writeControls();refreshList();annotationControls();writePlacement();syncDataset();}
@@ -171,6 +202,7 @@ resizeHandle.addEventListener("pointermove",e=>{if(!figureDrag)return;const f=fi
 for(const event of ["pointerup","pointercancel","lostpointercapture"])resizeHandle.addEventListener(event,()=>{figureDrag=null;});
 
 function addPlot(copy=false){
+ if(linkedMode&&plots.length)throw Error("Linked mode owns one live plot; open a standalone 2Dmap for additional files");
  if(plots.length>=8){say("Maximum eight plots");return;}
  saveActive();const from=active,node=document.createElement("div");node.className="plotCell";node.tabIndex=0;plotGrid.append(node);
  const p={id:++nextPlotId,row:0,col:0,node,renderer:new SpatialPlot2DBackend(node),settings:copy&&from?{...from.settings}:withLabels({...base,plotAspect:1,exportHeight:base.exportWidth},prepareGrid(demoGrid())),data:copy&&from?from.data:prepareGrid(demoGrid()),sourceId:++globalSourceId,raw:copy&&from?from.raw:null,sourceName:copy&&from?from.sourceName:"Synthetic demo",annotations:copy&&from?structuredClone(from.annotations):[newAnnotation()],annotationIndex:0,marks:copy&&from?structuredClone(from.marks):[]};
@@ -180,10 +212,11 @@ function addPlot(copy=false){
 function deletePlot(){if(plots.length===1){say("Keep at least one plot");return;}const gone=active,index=plots.indexOf(gone);gone.renderer.dispose();gone.node.remove();plots.splice(index,1);active=null;selectPlot(plots[Math.min(index,plots.length-1)]);layoutGrid();renderAll();}
 function sharedSpecs(){
  const sx=refs.multiShareX.checked,sy=refs.multiShareY.checked,sc=refs.multiShareColor.checked,all=plots.filter(p=>p.data);
- const first=all[0]?.data.descriptor;
+ const first=all[0]?.data.descriptor,maps=all.map(p=>getMap(p.data,p.settings.mapSource));
+ const colored=all.map((p,i)=>({p,d:maps[i]?.descriptor})).filter(x=>x.d),firstColor=colored[0];
  if(!first)return [];
  if((sx||sy)&&all.some(p=>p.data.descriptor.coordinates.unit!==first.coordinates.unit))throw Error("Shared axes require matching coordinate units");
- if(sc&&all.some(p=>p.data.descriptor.unit!==first.unit||p.data.descriptor.quantity!==first.quantity||p.settings.normalization!==all[0].settings.normalization))throw Error("Shared color range requires matching quantity, unit and normalization");
+ if(sc&&firstColor&&colored.some(({p,d})=>d.unit!==firstColor.d.unit||d.quantity!==firstColor.d.quantity||p.settings.normalization!==firstColor.p.settings.normalization))throw Error("Shared color range requires matching quantity, unit and normalization");
  const geos=all.map(p=>axisGeometry(p.data.descriptor)),bounds=all.map((p,i)=>resolveAxisBounds(geos[i],p.settings));
  const union=[0,1,2,3].map(j=>{
   const k=j<2?"x":"y",share=j<2?sx:sy;if(!share)return 0;
@@ -192,14 +225,14 @@ function sharedSpecs(){
   const values=all.map((p,i)=>resolveAxisBounds(geos[i],p.settings,k)[j]);
   return j%2?Math.max(...values):Math.min(...values);
  });
- const valid=all.filter(p=>p.data.descriptor.statistics.validCount),lo=valid.length?Math.min(...valid.map(p=>p.data.descriptor.statistics.min)):0,hi=valid.length?Math.max(...valid.map(p=>p.data.descriptor.statistics.max)):1;
+ const valid=colored.filter(({d})=>d.statistics.validCount),lo=valid.length?Math.min(...valid.map(({d})=>d.statistics.min)):0,hi=valid.length?Math.max(...valid.map(({d})=>d.statistics.max)):1;
  return all.map((p,i)=>{let q={...p.settings};
   if(sx||sy){const b=bounds[i];Object.assign(q,{axisRange:"fixed",xMin:sx?union[0]:b[0],xMax:sx?union[1]:b[1],yMin:sy?union[2]:b[2],yMax:sy?union[3]:b[3],aspect:"free",zoom:1,zoomX:1,zoomY:1,x:0,y:0});}
-  if(sc){const f=all[0].settings,delta=lo===hi?Math.max(1e-12,Math.abs(lo)*1e-6):0;Object.assign(q,{rangeMode:"fixed",min:f.normalization==="log"&&lo===hi?lo/1.000001:lo-delta,max:f.normalization==="log"&&lo===hi?hi*1.000001:hi+delta,colormapId:f.colormapId,reverse:f.reverse,bands:f.bands});}
-  return [p,makeSpec(p.data,q,p.sourceId,p)];
+  if(sc&&maps[i]&&firstColor){const f=firstColor.p.settings,delta=lo===hi?Math.max(1e-12,Math.abs(lo)*1e-6):0;Object.assign(q,{rangeMode:"fixed",min:f.normalization==="log"&&lo===hi?lo/1.000001:lo-delta,max:f.normalization==="log"&&lo===hi?hi*1.000001:hi+delta,colormapId:f.colormapId,reverse:f.reverse,bands:f.bands});}
+  return [p,...makeSpec(p.data,q,p.sourceId,p,maps[i])];
  });
 }
-function renderAll(){saveActive();const pairs=sharedSpecs();for(const [p,q] of pairs){const w=p.node.clientWidth,h=p.node.clientHeight;if(w>=320&&h>=240)validatePlotLayout(p.data.descriptor,q,w,h);else if(q.presentation?.xScale==="log"||q.presentation?.yScale==="log")validatePlotLayout(p.data.descriptor,q,Math.max(640,w),Math.max(480,h));}for(const [p,q] of pairs)p.renderer.setSpec(q,p.data,++revision);return pairs;}
+function renderAll(){saveActive();const pairs=sharedSpecs();for(const [p,q,d] of pairs){const w=p.node.clientWidth,h=p.node.clientHeight;if(w>=320&&h>=240)validatePlotLayout(d.descriptor,q,w,h);else if(q.presentation?.xScale==="log"||q.presentation?.yScale==="log")validatePlotLayout(d.descriptor,q,Math.max(640,w),Math.max(480,h));}for(const [p,q,d] of pairs)p.renderer.setSpec(q,d,++revision);return pairs;}
 let globalSourceId=0;
 
 function commit(d,p,{newSource=false}={}){
@@ -208,14 +241,22 @@ function commit(d,p,{newSource=false}={}){
  data=d;settings=checked;sourceId=id;
  if(active){active.annotations[active.annotationIndex]=annotationFromSettings(checked,active.annotations[active.annotationIndex]);}
  try{renderAll();writeControls();annotationControls();}catch(e){({data,settings,sourceId}=before);if(active)active.annotations=oldA;saveActive();throw e;}
+ liveStyleSink?.();
 }
 function resetScaleView(candidate){
  const q={...candidate},changed=["x","y"].filter(k=>q[k+"Scale"]!==settings[k+"Scale"]||q[k+"LogBase"]!==settings[k+"LogBase"]);
  if(changed.length){q.zoom=1;for(const k of ["x","y"]){const z="zoom"+k.toUpperCase();q[z]=changed.includes(k)?1:Math.max(.2,Math.min(20,settings.zoom*settings[z]));if(changed.includes(k))q[k]=0;}}
  return {q,changed};
 }
-function change(p){try{if(p.theme==="dark")p={...p,figureBackground:"#222222",plotBackground:"#333333",axisColor:"#eeeeee"};else if(p.theme==="light")p={...p,figureBackground:"#ffffff",plotBackground:"#ffffff",axisColor:"#172033"};const {q,changed}=resetScaleView({...settings,...p});commit(data,q);if(changed.length){delete active.rectangleRestore;say("Axis scale updated"+(q.xScale==="log"||q.yScale==="log"?" · Positive coordinate domain":""));}return true;}catch(e){writeControls();fail(e);return false;}}
-function install(d,name){const wasLog=settings.normalization==="log";commit(d,{...withLabels(settings,d,data),zoom:1,zoomX:1,zoomY:1,x:0,y:0,...(settings.normalization==="log"&&!(d.descriptor.statistics.min>0)?{normalization:"linear"}:{})},{newSource:true});delete active.rectangleRestore;sourceName=name;saveActive();refreshList();say("Loaded "+name+(settings.normalization==="linear"&&wasLog?" · Log color reset to linear for nonpositive data":""));}
+function change(p){try{if(p.theme==="dark")p={...p,figureBackground:"#222222",plotBackground:"#333333",axisColor:"#eeeeee"};else if(p.theme==="light")p={...p,figureBackground:"#ffffff",plotBackground:"#ffffff",axisColor:"#172033"};const {q,changed}=resetScaleView({...settings,...p});const m=p.mapSource===undefined?null:getMap(data,q.mapSource);if(m&&q.normalization==="log"&&!(m.descriptor.statistics.min>0)){q.normalization="linear";if(q.rangeMode==="fixed")q.rangeMode="auto";}commit(data,q);if(m&&settings.normalization==="linear"&&p.mapSource!==undefined)say("Map: "+m.descriptor.quantity);if(changed.length){delete active.rectangleRestore;say("Axis scale updated"+(q.xScale==="log"||q.yScale==="log"?" · Positive coordinate domain":""));}return true;}catch(e){writeControls();fail(e);return false;}}
+function install(d,name){
+ const wasLog=settings.normalization==="log",chosen=settings.mapSource,preferred=getMap(d,chosen);
+ const mapSource=preferred||chosen==="none"?chosen:"original",next=preferred||d;
+ const resetLog=wasLog&&mapSource!=="none"&&!(next.descriptor.statistics.min>0);
+ commit(d,{...withLabels(settings,d,data),mapSource,zoom:1,zoomX:1,zoomY:1,x:0,y:0,...(resetLog?{normalization:"linear"}:{})},{newSource:true});
+ delete active.rectangleRestore;sourceName=name;saveActive();refreshList();
+ say("Loaded "+name+(chosen!==mapSource?" · Map reset to Original":"")+(resetLog?" · Log color reset to linear for nonpositive data":""));
+}
 function opts(){return {format:refs.inputFormat.value,stride:Number(refs.glyphStride.value),column:Number(refs.valueColumn.value),quantity:refs.quantity.value.trim()||"Value",unit:refs.unit.value.trim()||"unknown",coordUnit:refs.coordUnit.value.trim()||"unknown",x0:Number(refs.x0.value),y0:Number(refs.y0.value),dx:Number(refs.dx.value),dy:Number(refs.dy.value)};}
 // Dataset records own immutable prepared grids. Plot settings remain independent.
 const datasets=[];let datasetId=0,playTimer=null,playOwner=null,frameExport=false;
@@ -241,6 +282,7 @@ function activateDataset(q,keepView=false){
  raw=q.raw;saveActive();syncDataset();say("Loaded "+q.name);
 }
 async function openFiles(files){
+ if(linkedMode){say("Open standalone 2Dmap to load independent files");return;}
  if(!files.length||frameExport)return;stopPlayback();const g=++loadGeneration,target=active,options=opts(),added=[],errors=[];
  for(const f of files){
   try{if(f.size>64*1024*1024)throw Error("Input exceeds 64 MiB");const text=await f.text();if(g!==loadGeneration||target!==active)return;
@@ -251,11 +293,13 @@ async function openFiles(files){
  try{if(added.length)activateDataset(added[0]);if(errors.length)say("Loaded "+added.length+" dataset(s); "+errors.join("; "));}catch(e){fail(e);}
 }
 function newField(){
+ if(linkedMode)throw Error("Open standalone 2Dmap to generate a field");
  const q=opts(),bounds=["exprXMin","exprXMax","exprYMin","exprYMax"].map(k=>Number(refs[k].value)),dims=["exprNX","exprNY"].map(k=>Number(refs[k].value));
  const d=expressionGrid(refs.fieldExpression.value,bounds,dims,q.quantity==="Value"?"Expression":q.quantity,q.unit,q.coordUnit);
  activateDataset(addDataset(d,"Expression: "+refs.fieldExpression.value));
 }
 function transformField(){
+ if(linkedMode)throw Error("Open standalone 2Dmap to transform a field");
  if(!data)throw Error("Load a scalar field first");
  const quantity=refs.transformQuantity.value.trim(),unit=refs.transformUnit.value.trim();
  if(!quantity||!unit)throw Error("Specify derived quantity and unit (unknown if unknown)");
@@ -304,7 +348,7 @@ refs.runCommand.onclick=safeAction(()=>{
   throw Error("Unsupported command: "+line);
  }
 });
-const styleExcluded=new Set("xMin xMax yMin yMax axisRange min max rangeMode normalization glyphRange glyphMin glyphMax x y zoom zoomX zoomY title panelLabel annotation annotationX annotationY annotationSize annotationShow annotationFont annotationColor annotationRotation annotationScaleX annotationScaleY annotationFrame exportWidth exportHeight pdfWidthMM".split(" "));
+const styleExcluded=new Set("mapSource xMin xMax yMin yMax axisRange min max rangeMode normalization glyphRange glyphMin glyphMax x y zoom zoomX zoomY title panelLabel annotation annotationX annotationY annotationSize annotationShow annotationFont annotationColor annotationRotation annotationScaleX annotationScaleY annotationFrame exportWidth exportHeight pdfWidthMM".split(" "));
 function styleOnly(s){return Object.fromEntries(Object.entries(s).filter(([k])=>Object.hasOwn(base,k)&&!styleExcluded.has(k)));}
 refs.saveStyle.onclick=()=>download(new Blob([JSON.stringify({schema:"PQViewer_2Dmap-style",version:1,style:styleOnly(settings)},null,2)],{type:"application/json"}),"2dmap-style.json");
 refs.loadStyle.onclick=()=>refs.styleFile.click();
@@ -318,6 +362,7 @@ function demoData(kind){
  return parseGrid(rows.join("\n"),"demo.dat",{format:kind===2?"vector":kind===3?"tensor":"auto",stride:5,column:3,quantity:kind===2?"Synthetic vector":kind===3?"Synthetic tensor":"Synthetic contour",unit:"a.u.",coordUnit:"Å"});
 }
 function demo(kind){
+ if(linkedMode)return;
  stopPlayback();++loadGeneration;
  try{
   const kinds=kind===4?[0,1,2,3]:[kind],names=["Scalar field","Contour","Vector field","Tensor field"],prepared=kinds.map(k=>({data:demoData(k),settings:{...base,plotAspect:1,exportHeight:base.exportWidth,showMap:k!==1,contours:k<2,zeroContour:k===1,showGlyphs:k>=2,title:names[k]}}));
@@ -351,8 +396,8 @@ refs.panelPos.onchange=()=>{main.classList.toggle("mainBottom",refs.panelPos.val
 function updatePanel(){measurePanelHeader();main.classList.toggle("panelCollapsed",!panel.open);const b=$("controlToggle");b.classList.toggle("active",panel.open||!!popup);b.setAttribute("aria-expanded",String(panel.open||!!popup));for(const p of plots)p.renderer.schedule();}
 panel.addEventListener("toggle",updatePanel);
 const groups=[...panel.querySelectorAll(".grp")],subs=[...panel.querySelectorAll(".subgrp")];
-const expert=new Set("multiShareX multiShareY multiShareColor x0 y0 dx dy normalization manualLevels marginLeft marginRight marginTop marginBottom glyphNormalize glyphRange glyphMin glyphMax pdfWidthMM".split(" "));
-const basic=new Set("xScale yScale logAxisInfo dataset animPlay animPrev animNext animFrame animStatus zoomMode dragMode crosshair plotList sourceInfo addPlot dupPlot delPlot activePlot title titleShow panelLabel panelLabelShow inputFormat showMap colormapId paletteSample reverse rangeMode min max contours count contourColor contourDash width showAxes xLabel yLabel xLabelShow yLabelShow xTickShow yTickShow aspect showMapBar mapLabel barSide barDX barDY glyphBarSide barWidth barFormat barDigits barLabelShow xTickDirection yTickDirection axisFont axisSize tickSize mathScale showGlyphs showAtoms zoomIn zoomOut fit cursor annotationTarget addAnnotation removeAnnotation annotation annotationShow annotationX annotationY annotationRotation annotationSize".split(" "));
+const expert=new Set("multiShareX multiShareY multiShareColor x0 y0 dx dy normalization manualLevels marginLeft marginRight marginTop marginBottom glyphRange glyphMin glyphMax pdfWidthMM".split(" "));
+const basic=new Set("xScale yScale logAxisInfo dataset animPlay animPrev animNext animFrame animStatus zoomMode dragMode crosshair plotList sourceInfo addPlot dupPlot delPlot activePlot title titleShow panelLabel panelLabelShow inputFormat showMap mapSource glyphLengthMode glyphColorMode glyphMagnitudeSource colormapId paletteSample reverse rangeMode min max contours count contourColor contourDash width showAxes xLabel yLabel xLabelShow yLabelShow xTickShow yTickShow aspect showMapBar mapLabel barSide barDX barDY glyphBarSide barWidth barFormat barDigits barLabelShow xTickDirection yTickDirection axisFont axisSize tickSize mathScale showGlyphs showAtoms zoomIn zoomOut fit cursor annotationTarget addAnnotation removeAnnotation annotation annotationShow annotationX annotationY annotationRotation annotationSize".split(" "));
 const detailItems=[];
 for(const g of groups)for(const item of g.querySelectorAll(".grid > *, .subgrp > *")){
  if(item.matches(".subgrp,.subTitle"))continue;
@@ -444,7 +489,7 @@ function bindPlot(record){
   if(gesture?.kind===1&&settings.dragMode==="rectangle"&&settings.zoomMode!=="off"&&e.button!==2&&renderer.L&&!refs.multiShareX.checked&&!refs.multiShareY.checked){gesture.kind="rectangle";gesture.start=[e.clientX,e.clientY];}
  });
  node.addEventListener("pointermove",e=>{
-  if(active!==record)return;const r=node.getBoundingClientRect(),p=renderer.pick(e.clientX-r.left,e.clientY-r.top);refs.cursor.textContent=p?"x = "+p.u.toPrecision(5)+" · y = "+p.v.toPrecision(5)+" · value = "+(Number.isFinite(p.value)?p.value.toPrecision(6):"masked"):"Cursor: outside plot";
+  if(active!==record)return;const r=node.getBoundingClientRect(),p=renderer.pick(e.clientX-r.left,e.clientY-r.top);refs.cursor.textContent=p?"x = "+p.u.toPrecision(5)+" · y = "+p.v.toPrecision(5)+(getMap(data,settings.mapSource)?" · value = "+(Number.isFinite(p.value)?p.value.toPrecision(6):"masked"):""):"Cursor: outside plot";
   if(settings.crosshair&&p&&renderer.L){const b=renderer.L.rect,cx=e.clientX-r.left,cy=e.clientY-r.top;Object.assign(cross.style,{display:"block",left:b.x+"px",top:b.y+"px",width:b.w+"px",height:b.h+"px",border:0,background:"linear-gradient(90deg,transparent "+(cx-b.x-0.5)+"px,var(--pqv-accent) "+(cx-b.x-0.5)+"px,var(--pqv-accent) "+(cx-b.x+0.5)+"px,transparent "+(cx-b.x+0.5)+"px),linear-gradient(transparent "+(cy-b.y-0.5)+"px,var(--pqv-accent) "+(cy-b.y-0.5)+"px,var(--pqv-accent) "+(cy-b.y+0.5)+"px,transparent "+(cy-b.y+0.5)+"px)"});}else cross.style.display="none";
   if(!pointers.has(e.pointerId))return;pointers.set(e.pointerId,[e.clientX,e.clientY]);if(!gesture)return;
   if(gesture.kind==="rectangle"){const b=gesture.L.rect,clamp=(v,a,z)=>Math.max(a,Math.min(z,v)),x0=clamp(gesture.start[0]-r.left,b.x,b.x+b.w),y0=clamp(gesture.start[1]-r.top,b.y,b.y+b.h),x1=clamp(e.clientX-r.left,b.x,b.x+b.w),y1=clamp(e.clientY-r.top,b.y,b.y+b.h),mode=settings.zoomMode;
@@ -484,7 +529,7 @@ refs.removeAnnotation.onclick=()=>{active.annotations.splice(active.annotationIn
 function download(blob,name){const u=URL.createObjectURL(blob),a=document.createElement("a");a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000);}
 const stem=()=>sourceName.replace(/\.[^.]+$/,"").replace(/[^a-zA-Z0-9_-]/g,"-")||"plot";
 async function output(type,filename=null){
- if(exporting||!data)return;exporting=true;saveActive();const expected=revision;
+ if(exporting||!data)return;if(linkedMode&&liveState.quality!=="full"){say("Wait for the current Full linked Slice");return;}exporting=true;saveActive();const expected=revision,expectedLive=liveState.generation;
  try{
   say("Preparing "+type.toUpperCase()+"…");
   const widthMM=settings.pdfWidthMM,w=settings.exportWidth,h=settings.exportHeight,{cols,rows,gapX,gapY,positions}=computeLayout(),cw=Math.floor((w-(cols-1)*gapX)/cols),ch=Math.floor((h-(rows-1)*gapY)/rows);
@@ -496,11 +541,11 @@ async function output(type,filename=null){
    else{const png=await p.renderer.export("png",{width:cw,height:ch}),img=await createImageBitmap(png);ctx.drawImage(img,x,y);img.close();}
   }
   const blob=type==="pdf"?await hybridPDF(layers,w,h,widthMM,settings.figureBackground):await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error("PNG encoding failed")),"image/png"));
-  if(expected!==revision)throw Error("Plot changed during export");download(blob,filename||stem()+"."+type);say("Exported "+type.toUpperCase());return true;
+  if(expected!==revision||linkedMode&&(liveState.quality!=="full"||liveState.generation!==expectedLive))throw Error("Plot changed during export");download(blob,filename||stem()+"."+type);say("Exported "+type.toUpperCase());return true;
  }catch(e){fail(e);}finally{exporting=false;}
 }
 $("png").onclick=()=>{stopPlayback();output("png");};$("pdf").onclick=()=>{stopPlayback();output("pdf");};
-refs.csv.onclick=()=>{if(data)download(new Blob([gridCSV(data)],{type:"text/csv"}),stem()+".csv");};
+refs.csv.onclick=()=>{if(linkedMode&&liveState.quality!=="full"){say("Wait for the current Full linked Slice");return;}const m=data&&getMap(data,settings.mapSource);if(m)download(new Blob([gridCSV(m)],{type:"text/csv"}),stem()+".csv");else say("No map data to export");};
 $("saveConfig").onclick=()=>{saveActive();download(new Blob([JSON.stringify({schemaVersion:2,settings,plots:plots.map(p=>({settings:p.settings,annotations:p.annotations,marks:p.marks,row:p.row||0,col:p.col||0})),layout:layoutState()},null,2)],{type:"application/json"}),"2dmap-config.json");};
 $("loadConfig").onclick=()=>$("configFile").click();
 $("configFile").onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if(f.size>1024*1024)throw Error("Config too large");const c=JSON.parse(await f.text());if(![1,2].includes(c.schemaVersion)||!c.settings||typeof c.settings!=="object"||Array.isArray(c.settings))throw Error("Unknown config version");if(c.schemaVersion===2&&Array.isArray(c.plots)&&c.plots.length===plots.length){
@@ -513,4 +558,43 @@ $("configFile").onchange=async e=>{try{const f=e.target.files[0];if(!f)return;if
  try{plots.forEach((p,i)=>{p.settings=prepared[i];p.annotations=anns[i];p.marks=marks[i];p.annotationIndex=0;p.row=c.plots[i].row??0;p.col=c.plots[i].col??0;});settings={...active.settings};chooseAnnotation(0);applyLayout({cols,rows:layout.rows??0,gap,gapY:layout.gapY??gap,figureWidth:layout.figureWidth??0,figureHeight:layout.figureHeight??640,figureLock:layout.figureLock??false,figureResize:layout.figureResize??false,shareX:layout.shareX,shareY:layout.shareY,shareColor:layout.shareColor});layoutGrid();renderAll();lastLayout=layoutState();writePlacement();writeControls();}catch(e){plots.forEach((p,i)=>Object.assign(p,prev[i]));settings=old;applyLayout(oldLayout);layoutGrid();writePlacement();writeControls();annotationControls();throw e;}
  }else{const old=active.annotations[active.annotationIndex],legacy=c.settings.annotationRotation===undefined;try{if(legacy)active.annotations[active.annotationIndex]={...old,anchor:"baseline"};commit(data,checkedSettings(withLabels(migrateSettings(c.settings),data)));}catch(e){active.annotations[active.annotationIndex]=old;throw e;}}for(const p of plots)delete p.rectangleRestore;say("Config restored"+(c.schemaVersion===2&&c.plots?.length!==plots.length?" (active plot only; plot count differs)":""));}catch(e){fail(e);}finally{e.target.value="";}};
 addPlot();
+if(linkedMode)startLinkedPlot();
 if(globalThis.MathJax?.startup?.promise)globalThis.MathJax.startup.promise.then(()=>{for(const p of plots){p.renderer.axisKey=null;p.renderer.schedule();}}).catch(()=>say("MathJax unavailable; plain-text labels remain supported."));
+function startLinkedPlot(){
+ const bar=document.createElement("div");bar.className="bar";bar.id="liveSliceBar";
+ const label=document.createElement("label");label.textContent="Linked map data ";const select=document.createElement("select");select.disabled=true;select.setAttribute("aria-label","Linked map data");label.append(select);
+ const stateLabel=document.createElement("span");stateLabel.setAttribute("role","status");stateLabel.textContent="Waiting for 3DXR…";
+ const standalone=document.createElement("a");standalone.href=new URL("index.html",location.href).href;standalone.target="_blank";standalone.rel="noopener";standalone.textContent="Open standalone 2Dmap";
+ const dock=document.createElement("button");dock.type="button";dock.textContent="Dock in 3DXR";dock.hidden=window.parent!==window;dock.disabled=true;
+ bar.append(label,stateLabel,dock,standalone);$("drop").before(bar);
+ if(window.parent!==window){refs.panelPos.value="bottom";refs.panelPos.onchange();panel.open=false;updatePanel();}
+ $("drop").hidden=true;$("openFile").disabled=true;$("demo").disabled=true;file.disabled=true;
+ for(const id of ["addPlot","dupPlot","delPlot","dataset","removeDataset","generateField","transformField","reloadData","animPlay","animPrev","animNext","animFrame","animExport"])if(refs[id])refs[id].disabled=true;
+ plotGrid.style.visibility="hidden";
+ function setState(quality,generation,message){
+  liveState={quality,generation};stateLabel.textContent=message;
+  for(const b of [$("png"),$("pdf"),refs.csv])b.disabled=quality!=="full";
+ }
+ setState("waiting",0,"Waiting for 3DXR…");
+ let pendingStyle=null,lastStyle=null;
+ const link=connectLiveSlice({
+  onStyle(value){try{pendingStyle=styleOnly(checkedSettings({...settings,...value}));}catch(e){say("Linked style not restored: "+e.message);}},
+  onCatalog(channels,selected){select.replaceChildren(...channels.map(c=>option(c.id,c.label)));select.value=selected;select.disabled=false;dock.disabled=false;},
+  onPending(quality,generation){setState("pending",generation,quality==="preview"?"Updating preview…":"Updating full Slice…");},
+  onResult(d,quality,generation,thinning){
+   // Preserve the plot's settings and viewport; never add frames to the dataset list.
+   const next=withLabels(pendingStyle?{...settings,...pendingStyle}:settings,d,data);pendingStyle=null;next.mapSource=next.mapSource==="none"?"none":"original";
+   if(next.normalization==="log"&&d.descriptor.statistics.validCount&&!(d.descriptor.statistics.min>0)){next.normalization="linear";if(next.rangeMode==="fixed")next.rangeMode="auto";}
+   const marks=active.marks;active.marks=[];
+   try{commit(d,next,{newSource:true});}catch(e){active.marks=marks;throw e;}
+   sourceName="Linked Slice: "+d.descriptor.quantity;raw=null;saveActive();refreshList();syncDataset();
+   plotGrid.style.visibility="visible";const note=thinning?" · Source grid thinned: "+thinning:"";
+   setState(quality,generation,(quality==="full"?"Live · Full":"Live · Preview")+" · "+d.descriptor.dimensions.join(" × ")+note);
+   say("Linked Slice updated"+(marks.length?" · old value markers cleared":"")+note);
+  },
+  onError(message){setState("error",liveState.generation,"Linked Slice unavailable: "+message);},
+  onClose(){select.disabled=true;dock.disabled=true;liveStyleSink=null;setState("closed",liveState.generation,"Disconnected · last image is not current");}
+ });
+ select.onchange=()=>link?.select(select.value);dock.onclick=()=>link?.dock();
+ if(link)liveStyleSink=()=>{const value=styleOnly(settings),key=JSON.stringify(value);if(key!==lastStyle){lastStyle=key;link.style(value);}};
+}

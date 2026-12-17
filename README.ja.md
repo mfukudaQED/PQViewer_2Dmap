@@ -28,8 +28,12 @@ Revision 08ではControl Panelのヘッダー・詳細度・展開検索欄を�
 
 PDFはmap/colorbarをラスター、等高線・glyph・軸・文字・MathJax数式をベクトルとして保持する。ページ幅mm、画素寸法を指定できる。通常文字はPDF標準フォント、任意Unicode文字/埋込フォントは未保証。SVGファイル出力なし。
 
-M2 Revision 08 開発試験候補（公開更新は別途）。PC Chromium・タッチエミュレーション・別窓確認済み。実機iOS/Safari・上限負荷は未検証。3DXR直接転送、Cube/FieldCube直接読込、双方向同期は後続。
+v0.3.0 (M3c)。PC Chromium・タッチエミュレーション・別窓確認済み。実機iOS/Safari・上限負荷は未検証。ライブ連携は対応3DXRを使用。2Dmap単独のCube/FieldCube読込、双方向選択同期は未対応。
 
-GitHub Pagesは公開用mainをpush後、Settings → Pages → Deploy from a branch → main → /(root) を選択する。
+GitHub Pagesは公開用mainをpush後、Settings → Pages → GitHub Actionsを選択し、既存Deploy PQViewer 2Dmapを実行する。
 
 [ライセンス](LICENSE) · [第三者通知](THIRD_PARTY_NOTICES.md)
+
+## ライブ断面連携・ベクトル／テンソル表示
+
+2Dmap単独でもカラーマップ成分を選び、glyphとは独立に設定可能。ベクトルの長さは大きさ比例／一定長、色は大きさ／固定色を選択できる。対応3DXR plugin-preview-v2-09のSliceからShow alongside 3DまたはOpen linked 2D plotを選ぶと、同一originの2Dmapが中間Field2D JSONなしで断面を受信し、作図設定を保持して追従する。本解像度確定後にPNG/PDF/CSV出力可能。Cube/FieldCube自体の読込は3DXR側で行う。モバイル実機・XRでの連携は未確認。

@@ -1,4 +1,5 @@
 import {gridGeometry,sampleGrid,sampleGridIndex} from "./grid.js";
+import {glyphColorValue} from "./settings.js";
 import {rgba,colorAt,writeRGBA,scaleValue} from "./color.js";
 import {contourLevels,contourDashPattern,joinContourSegments} from "./contours.js";
 const NS="http://www.w3.org/2000/svg";
@@ -210,20 +211,26 @@ function drawLines(c,L,segments,spec,ratio,descriptor={}){
  }
  drawGlyphsAndAtoms(ctx,L,spec,descriptor);ctx.restore();
 }
+export function arrowLength(g,style,peakPlane,peakLegacy){
+ const m=Math.hypot(g.x,g.y);if(!m)return 0;
+ if(style.lengthMode==="uniform")return 18*(style.scale||1);
+ const denominator=style.lengthMode==="magnitude"?peakPlane:style.normalize?g.magnitude:peakLegacy;
+ return m/Math.max(denominator,1e-300)*18*(style.scale||1);
+}
 export function drawGlyphsAndAtoms(ctx,L,spec,d){
  const glyphs=d.glyphs||[],style=spec.glyphs||{},scale=style.scale||1;
  const screenDirection=(u,v,dir)=>L.screenDirection(u,v,dir);
  if(style.visible&&glyphs.length){
-  const max=Math.max(1e-300,...glyphs.filter(g=>g.kind==="vector").map(g=>g.magnitude));
+  let peakPlane=0,peakLegacy=0;for(const g of glyphs)if(g.kind==="vector"){peakPlane=Math.max(peakPlane,Math.hypot(g.x,g.y));peakLegacy=Math.max(peakLegacy,g.magnitude);}
   ctx.lineWidth=style.width||1.4;ctx.lineCap="round";ctx.globalAlpha=style.opacity??.95;
   for(const g of glyphs){
    if(!L.domain(g.u,g.v))continue;const [x,y]=L.world(g.u,g.v);if(!Number.isFinite(x)||!Number.isFinite(y))continue;
    let color=style.color||"#172033";
-   if(style.colorMode==="magnitude"&&style.colorScale)color="rgba("+rgba(g.colorValue,style.colorScale).slice(0,3).join(",")+",1)";
+   if(style.colorMode==="magnitude"&&style.colorScale)color="rgba("+rgba(glyphColorValue(g,style.magnitudeSource),style.colorScale).slice(0,3).join(",")+",1)";
    if(style.colorMode==="direction"&&g.kind==="vector"&&g.magnitude>0)color="rgb("+g.cartesian.map(v=>Math.round(127.5*(1+v/g.magnitude))).join(",")+")";
    ctx.strokeStyle=ctx.fillStyle=color;
    if(g.kind==="vector"){
-    const dir=screenDirection(g.u,g.v,g.direction||[g.x,g.y]),m=Math.hypot(g.x,g.y)/(style.normalize?Math.max(g.magnitude,1e-300):max)*18*scale;
+    const dir=screenDirection(g.u,g.v,g.direction||[g.x,g.y]),m=arrowLength(g,style,peakPlane,peakLegacy);
     if(m<.05)continue;const dx=dir[0]*m,dy=dir[1]*m,a=Math.atan2(dy,dx),f=style.anchor==="tail"?0:style.anchor==="head"?1:.5,hx=x+dx*(1-f),hy=y+dy*(1-f);
     ctx.beginPath();ctx.moveTo(x-dx*f,y-dy*f);ctx.lineTo(hx,hy);
     if(style.heads){ctx.lineTo(hx-4*Math.cos(a-.5),hy-4*Math.sin(a-.5));ctx.moveTo(hx,hy);ctx.lineTo(hx-4*Math.cos(a+.5),hy-4*Math.sin(a+.5));}ctx.stroke();
@@ -442,7 +449,7 @@ function axes(svg,L,d,scale,w,h,glyphScale=null){
    if(frame>0)add("rect",{x,y,width,height:h,stroke:fg,"stroke-width":frame,fill:"none"});
    let tickWidth=0;
    for(let k=0;k<count;k++){const py=y+h*k/(count-1),v=scaleValue(1-k/(count-1),s),label=numberLabel(v,mode,digits);tick(edge,py,normal,0,dir,len);tickWidth=Math.max(tickWidth,richParts(label,font,fs,p.mathScale,fg).w);text(edge-normal*(outward(dir,len)+5),py+fs*.35,label,font,fs,{"text-anchor":left?"end":"start"});}
-   const label=(glyph?p.glyphLabel:p.mapLabel)||(glyph?title:d.quantity)+(s.unit==="unknown"?"":" ("+s.unit+")");
+   const label=(glyph?p.glyphLabel:p.mapLabel)||(glyph?(s.quantityLabel||title):d.quantity)+(s.unit==="unknown"?"":" ("+s.unit+")");
    if(glyph&&p.glyphLabelShow)text(x+width/2,y-8,label,p.glyphBarLabelFont,p.glyphBarLabelSize,{"text-anchor":"middle"});
    if(!glyph&&p.barLabelShow){
     const lx=edge-normal*(outward(dir,len)+tickWidth+10)+(left?-0.4:0.4)*p.barLabelSize+p.barLabelDX,ly=y+h/2+p.barLabelDY;

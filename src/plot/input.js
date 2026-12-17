@@ -21,6 +21,45 @@ function overlay(d,source){
  });
  d.descriptor.glyphUnit=typeof source.glyphUnit==="string"?source.glyphUnit:d.descriptor.unit;return d;
 }
+const fieldChannels={
+ vector:[["x","X component"],["y","Y component"]],
+ tensor:[["largest","Largest eigenvalue"],["smallest","Smallest eigenvalue"],["trace","Trace"],["determinant","Determinant"],["xx","XX component"],["xy","XY component"],["yy","YY component"]]
+};
+export function mapChannels(data){return fieldChannels[data?.field?.type]||[];}
+const channelCache=new WeakMap();
+export function selectMapChannel(data,key){
+ if(key==="original")return data;
+ const name=mapChannels(data).find(([id])=>id===key)?.[1];if(!name)return null;
+ const cached=channelCache.get(data);if(cached?.key===key)return cached.result;
+ const {descriptor,arrays}=data,{columns,type}=data.field,n=arrays.values.length;
+ const values=new Float64Array(n),mask=arrays.mask.slice();let min=Infinity,max=-Infinity,count=0;
+ for(let i=0;i<n;i++){
+  let v=NaN;
+  if(mask[i]){
+   const a=columns[0][i],b=columns[1][i];
+   if(type==="vector")v=key==="x"?a:b;
+   else{
+    const c=columns[2][i];
+    switch(key){
+     case "xx":v=a;break;case "xy":v=b;break;case "yy":v=c;break;
+     case "trace":v=a+c;break;case "determinant":v=a*c-b*b;break;
+     default:{const mid=a/2+c/2,r=Math.hypot(a/2-c/2,b);v=key==="largest"?mid+r:mid-r;}
+    }
+   }
+  }
+  if(Number.isFinite(v)){min=Math.min(min,v);max=Math.max(max,v);count++;}else mask[i]=0;
+  values[i]=v;
+ }
+ const unit=key==="determinant"&&descriptor.unit!=="unknown"?"("+descriptor.unit+")²":descriptor.unit;
+ const result={descriptor:{...descriptor,quantity:data.field.quantity+" · "+name,unit,statistics:{min:count?min:null,max:count?max:null,validCount:count,invalidCount:n-count}},arrays:{values,mask}};
+ channelCache.set(data,{key,result});return result;
+}
+export function sameNodeGrid(a,b){
+ const x=a.descriptor,y=b.descriptor,c=x.coordinates,d=y.coordinates;
+ return x.dimensions.every((n,i)=>n===y.dimensions[i])&&c.unit===d.unit&&c.sampling===d.sampling&&
+  ["origin","stepU","stepV"].every(k=>c[k].every((n,i)=>n===d[k][i]))&&
+  (c.plane===undefined&&d.plane===undefined||JSON.stringify(c.plane)===JSON.stringify(d.plane));
+}
 const coord=s=>{const n=numeric(s);if(n===null)throw Error("Missing coordinate");return n;};
 function axis(values){const a=[...new Set(values)].sort((x,y)=>x-y);if(a.length<2)throw Error("Each axis requires at least two nodes");const d=(a.at(-1)-a[0])/(a.length-1);if(!Number.isFinite(d)||d<=0||a.some((v,i)=>Math.abs(v-(a[0]+i*d))>Math.max(Math.abs(d)*1e-7,Number.EPSILON*Math.max(1,Math.abs(v))*16)))throw Error("Nonuniform or scattered grid: explicit resampling is not implemented");return [a,d];}
 export function parseGrid(text,name,options){
@@ -55,6 +94,9 @@ export function parseGrid(text,name,options){
  const out=prepareGrid({dimensions:[w,h],coordinates:{origin:[xs[0],ys[0]],stepU:[dx,0],stepV:[0,dy],unit:coordUnit,sampling:"nodes"},quantity,unit,values});
  out.descriptor.missingNodes=seen.length-data.length;
  if(components>1){
+  const columns=Array.from({length:components},()=>new Float64Array(w*h));
+  for(const [x,y,v,a] of data){if(v===null)continue;const i=ym.get(y)*w+xm.get(x);for(let k=0;k<components;k++)columns[k][i]=a[k];}
+  out.field={type,quantity,columns};
   const stride=options.stride??1;if(!Number.isInteger(stride)||stride<1||stride>128)throw Error("Invalid glyph stride");
   const glyphs=[];for(const [x,y,v,a] of data){
    if(v===null||xm.get(x)%stride||ym.get(y)%stride)continue;
@@ -101,4 +143,24 @@ export function transformScalarGrid(source,expression,quantity,unit){
  const {descriptor:d,arrays:a}=source,g=gridGeometry(d),fn=compileExpression(expression),values=[];
  for(let j=0;j<g.h;j++)for(let i=0;i<g.w;i++){const k=j*g.w+i,v=a.mask[k]?fn(...g.world(i,j),a.values[k]):NaN;values.push(Number.isFinite(v)?v:null);}
  return prepareGrid({dimensions:d.dimensions,coordinates:d.coordinates,quantity,unit,values});
+}
+// Binary linked Slice input: accept exactly one owned raster, not JSON or a volume.
+// The worker's node arrays are bottom-up, independent of its legacy Canvas orientation.
+export function prepareLinkedSlice(result){
+ const d=result?.descriptor,a=result?.arrays,src=d?.source;
+ if(!d||d.kind!=="Field2D"||d.layout!=="x-fastest"||!src?.linked||!["preview","full"].includes(src.quality)||src.rowOrder!=="bottom-up")throw Error("Invalid linked Field2D descriptor");
+ const g=gridGeometry(d),n=g.w*g.h;
+ if(typeof d.quantity!=="string"||!d.quantity.trim()||d.quantity.length>4200||typeof d.unit!=="string"||!d.unit.trim()||d.unit.length>256||d.coordinates.unit!=="Å")throw Error("Invalid linked quantity or units");
+ if(!(a?.values instanceof Float64Array)||!(a.mask instanceof Uint8Array)||a.values.length!==n||a.mask.length!==n||a.values.buffer===a.mask.buffer)throw Error("Invalid linked raster");
+ const plane=d.coordinates.plane,vec=x=>Array.isArray(x)&&x.length===3&&x.every(Number.isFinite);
+ if(!plane||![plane.origin,plane.normal,plane.basisU,plane.basisV,plane.displayU,plane.displayV].every(vec)||!Array.isArray(plane.extent)||plane.extent.length!==4||!plane.extent.every(Number.isFinite))throw Error("Invalid plane metadata");
+ if(!Number.isSafeInteger(src.requestId)||src.requestId<1||!Number.isSafeInteger(src.sourceRevision)||src.sourceRevision<0||!Number.isSafeInteger(src.selectionRevision)||src.selectionRevision<0)throw Error("Invalid linked revision");
+ let min=Infinity,max=-Infinity,validCount=0;
+ for(let i=0;i<n;i++){
+  const mask=a.mask[i],v=a.values[i];
+  if(mask>1||mask&&!Number.isFinite(v))throw Error("Invalid linked mask or sample");
+  if(mask){min=Math.min(min,v);max=Math.max(max,v);validCount++;}
+ }
+ const desc={kind:"Field2D",dimensions:d.dimensions.slice(),coordinates:structuredClone(d.coordinates),quantity:d.quantity,unit:d.unit,components:[{kind:"scalar"}],layout:"x-fastest",statistics:{min:validCount?min:null,max:validCount?max:null,validCount,invalidCount:n-validCount},source:structuredClone(src),provenance:structuredClone(d.provenance??{}),glyphSource:structuredClone(d.glyphSource??null)};
+ return overlay({descriptor:desc,arrays:{values:a.values,mask:a.mask}},d);
 }
